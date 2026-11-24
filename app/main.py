@@ -1,0 +1,601 @@
+from __future__ import annotations
+
+from functools import partial
+from time import perf_counter
+import streamlit as st
+from streamlit import runtime
+
+from app.components.completion_toast import completion_toast
+from app.components.slice_viewer import mount_slice
+from app.state.analysis_worker import run_analysis_process
+from app.state.tasks import Job, JobFailure, cached_analysis_matches, prepare_upload, start_job
+from core.config import load_model_config
+from visualization.slices import MASK_RGB, slice_rasters
+
+DEFAULT_MASK_OPACITY = 0.45
+MODEL_LABELS = {"nnunet": "nnUnet", "unet": "Unet", "segnet": "SegNet", "swinunetr": "SwinUNETR"}
+
+st.set_page_config(page_title="AI Stroke", layout="wide", initial_sidebar_state="expanded")
+st.html("""
+<style>
+  .stApp {
+    background-image: linear-gradient(light-dark(#f5f7f9, transparent), light-dark(#f5f7f9, transparent));
+  }
+  [data-testid="stMainBlockContainer"] {
+    padding-top: 4rem;
+  }
+  [data-testid="stMainBlockContainer"]:has(.st-key-lesion-results) {
+    --cta-viewer-height: clamp(300px, 40vh, 420px);
+    padding-bottom: 4rem;
+  }
+  @supports selector(::-webkit-scrollbar) {
+    @media (forced-colors: none) {
+      [data-testid="stMain"]:has(.st-key-lesion-results) {
+        scrollbar-width: auto;
+        scrollbar-color: auto;
+      }
+      [data-testid="stMain"]:has(.st-key-lesion-results)::-webkit-scrollbar {
+        width: 10px;
+        background-color: transparent;
+      }
+      [data-testid="stMain"]:has(.st-key-lesion-results)::-webkit-scrollbar-track-piece:vertical {
+        margin-top: calc(3.75rem + min(4vh, 2rem));
+        margin-bottom: min(8vh, 4rem);
+      }
+      [data-testid="stMain"]:has(.st-key-lesion-results)::-webkit-scrollbar-thumb:vertical {
+        border-inline: 2px solid transparent;
+        border-radius: 999px;
+        background-clip: padding-box;
+      }
+      [data-testid="stMain"]:has(.st-key-lesion-results):hover::-webkit-scrollbar-thumb:vertical {
+        background-color: color-mix(in srgb, currentColor 40%, transparent);
+      }
+      [data-testid="stMain"]:has(.st-key-lesion-results)::-webkit-scrollbar-thumb:vertical:hover {
+        background-color: color-mix(in srgb, currentColor 72%, transparent);
+      }
+    }
+  }
+  .st-key-analysis-log pre code {
+    display: block;
+    max-height: 5lh;
+    overflow: auto;
+  }
+  .stApp [data-stale="true"] {
+    opacity: 1 !important;
+    transition: none !important;
+    animation: none !important;
+  }
+  [data-testid="stProgress"] [role="progressbar"],
+  [data-testid="stProgress"] [role="progressbar"] * {
+    transition: none !important;
+  }
+  [data-testid="stFileUploader"] button[aria-label="Add files"] { display: none; }
+  [data-testid="stFileUploaderDropzone"]:has([data-testid="stFileUploaderDropzoneInstructions"]) {
+    justify-content: center;
+    align-items: center;
+  }
+  [data-testid="stFileUploaderDropzone"] > :has(button):has([data-testid="stFileUploaderDropzoneInstructions"]) {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+  }
+  [data-testid="stFileUploaderDropzoneInstructions"] {
+    align-self: center;
+    justify-content: center;
+    text-align: center;
+  }
+  section[data-testid="stSidebar"] {
+    transition: transform 320ms cubic-bezier(.22, 1, .36, 1),
+                min-width 320ms cubic-bezier(.22, 1, .36, 1),
+                max-width 320ms cubic-bezier(.22, 1, .36, 1) !important;
+  }
+  [data-testid="stSidebarCollapseButton"] {
+    position: absolute !important;
+    top: 6.5rem;
+    right: .5rem;
+    translate: 0 -50%;
+    z-index: 1001;
+  }
+  [data-testid="stSidebarUserContent"] h2 {
+    anchor-name: --sidebar-title;
+  }
+  [data-testid="stSidebarUserContent"] h2 [data-heading-text] {
+    anchor-name: --sidebar-title-text;
+  }
+  @supports (top: anchor(center)) {
+    [data-testid="stSidebarCollapseButton"] {
+      top: anchor(--sidebar-title-text center, 6.5rem);
+      right: anchor(--sidebar-title right, .5rem);
+    }
+  }
+  [data-testid="stSidebarCollapseButton"] button {
+    width: 2rem;
+    height: 2rem;
+    border-radius: 50%;
+    background: transparent;
+  }
+  [data-testid="stSidebarCollapseButton"] [data-testid="stIconMaterial"],
+  [data-testid="stExpandSidebarButton"] [data-testid="stIconMaterial"] {
+    width: 1.5rem;
+    height: 1.5rem;
+    flex: none;
+    font-size: 0;
+    line-height: 0;
+    overflow: hidden;
+    background-color: currentColor;
+    mask: var(--sidebar-icon) center / contain no-repeat;
+  }
+  [data-testid="stSidebarCollapseButton"] [data-testid="stIconMaterial"] {
+    --sidebar-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 6l12 12M18 6L6 18' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E");
+  }
+  [data-testid="stExpandSidebarButton"] [data-testid="stIconMaterial"] {
+    --sidebar-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 4l7 8-7 8' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+  [data-testid="stExpandSidebarButton"] {
+    position: fixed !important;
+    left: 0 !important;
+    top: 50% !important;
+    width: 8px !important;
+    height: min(224px, 48vh) !important;
+    padding: 0 !important;
+    border: 1px solid transparent !important;
+    border-left: 0 !important;
+    border-radius: 0 11px 11px 0 !important;
+    background: transparent !important;
+    opacity: 0;
+    transform: translateY(-50%);
+    transition: width 180ms ease, opacity 180ms ease, background 180ms ease !important;
+    z-index: 1002 !important;
+  }
+  [data-testid="stExpandSidebarButton"]:hover,
+  [data-testid="stExpandSidebarButton"]:focus-visible {
+    width: 30px !important;
+    opacity: 1;
+    border-color: #d8dee7 !important;
+  }
+  [data-testid="stMetricLabel"] {
+    font-size: .9rem !important;
+  }
+  [data-testid="stMetricValue"] {
+    font-size: clamp(1rem, 1vw, 1rem) !important;
+    line-height: 1 !important;
+  }
+  .st-key-detection-threshold-editor [data-testid="stNumberInputField"] {
+    padding: 0;
+    text-align: center;
+    font-size: .85rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .st-key-detection-threshold-editor [data-testid="stNumberInputContainer"] div:has(> [data-testid="stNumberInputStepDown"]) {
+    display: none;
+  }
+  @supports (position-anchor: --threshold-thumb) {
+    .st-key-detection-threshold-field { position: relative; }
+    .st-key-detection-threshold-field [data-testid="stSliderThumbValue"] {
+      anchor-name: --threshold-thumb;
+    }
+    .st-key-detection-threshold-editor {
+      position: absolute;
+      position-anchor: --threshold-thumb;
+      left: clamp(1.7rem, anchor(center), calc(100% - 1.7rem));
+      top: anchor(center);
+      width: 3.4rem;
+      translate: -50% -50%;
+      z-index: 1;
+    }
+    .st-key-detection-threshold-editor [data-testid="stNumberInputContainer"] {
+      min-height: 1.5rem;
+      height: 1.5rem;
+    }
+    .st-key-detection-threshold-editor [data-testid="stNumberInputContainer"]:not(:focus-within) {
+      opacity: 0;
+    }
+    .st-key-detection-threshold-field:has(.st-key-detection-threshold-editor input:focus)
+      [data-testid="stSliderThumbValue"] {
+      visibility: hidden;
+    }
+  }
+</style>
+<script>
+  (() => {
+    const key = Symbol.for("aiStroke.selectMinimumVolume");
+    if (document[key]) return;
+    document[key] = true;
+    document.addEventListener("click", event => {
+      if (event.target.matches?.('.st-key-detection_min_volume [data-testid="stNumberInputField"]')) {
+        event.target.select();
+      }
+    });
+  })();
+</script>
+""", unsafe_allow_javascript=True)
+st.title("AI Stroke")
+
+
+
+def default_slice_index(size, is_axial):
+    return min(3 * size // 4, size - 1) if is_axial else size // 2
+
+
+def viewer_axes(volume):
+    orientation = volume.orientation or ("R", "A", "S")
+    return [
+        (title, next((axis for axis, code in enumerate(orientation) if code in codes), fallback))
+        for title, codes, fallback in (("Axial", "SI", 2), ("Coronal", "AP", 1), ("Sagittal", "LR", 0))
+    ]
+
+
+def center_slices_on_region(region, shape):
+    state = st.session_state
+    state.slice_navigation = state.get("slice_navigation", 0) + 1
+    for axis, coordinate in enumerate((region.center_i, region.center_j, region.center_k)):
+        state[f"slice_{axis}"] = min(max(round(coordinate), 0), shape[axis] - 1)
+
+
+def clear_analysis():
+    state = st.session_state
+    if job := state.pop("analysis_job", None):
+        job.cancelled.set()
+    for key in ("analysis", "analysis_id", "analysis_status", "analysis_toast"):
+        state.pop(key, None)
+
+
+def clear_cta():
+    state = st.session_state
+    if upload := state.get("upload_job"):
+        upload.discarded = True
+    clear_analysis()
+    for key in ("volume", "volume_id", "upload_id", "upload_notice", "show_upload_success",
+                "window_level", "window_width", "viewer_volume", "mask_opacity", "show_mask",
+                "slice_0", "slice_1", "slice_2", "slice_navigation",
+                "slice_request_0", "slice_request_1", "slice_request_2"):
+        state.pop(key, None)
+
+
+def accept_finished_jobs():
+    state = st.session_state
+    upload = state.get("upload_job")
+    if upload is not None and upload.future.done():
+        del state.upload_job
+        result = upload.future.result()
+        if not upload.discarded:
+            if isinstance(result, JobFailure):
+                state.upload_notice = result
+            else:
+                clear_cta()
+                volume, warnings, level, width, viewer_volume = result
+                state.update(volume=volume, volume_id=upload.id, upload_id=upload.volume_id,
+                             window_level=level, window_width=width, upload_notice=warnings,
+                             viewer_volume=viewer_volume, show_upload_success=True)
+                for title, axis in viewer_axes(volume):
+                    state[f"slice_{axis}"] = default_slice_index(volume.data.shape[axis], title == "Axial")
+
+    job = state.get("analysis_job")
+    if job is None or not job.future.done():
+        return
+    del state.analysis_job
+    if job.discarded or state.get("volume_id") != job.volume_id:
+        return
+    result = job.future.result()
+    if not isinstance(result, JobFailure):
+        previous = state.get("analysis")
+        state.analysis = result
+        state.analysis_id = job.id
+        if not job.reprocess_only or previous is None or previous.lesions.empty:
+            state.show_mask = True
+            if not result.lesions.empty:
+                largest = result.lesions.loc[result.lesions["voxel_count"].idxmax()]
+                center_slices_on_region(largest, state.volume.data.shape)
+                if state.get("mask_opacity") == 0:
+                    state.mask_opacity = DEFAULT_MASK_OPACITY
+        job.report(1, "Analysis complete")
+        job.log("SUCCESS", f"Analysis committed in {perf_counter() - job.started:.2f} seconds; "
+                f"detected {len(result.lesions)} suspicious regions.")
+        state.analysis_toast = (job.id, f"Completed on {result.device_label}.")
+    status = result if isinstance(result, JobFailure) else result.device_label
+    state.analysis_status = (job.snapshot()[-1], status)
+
+
+def has_page_jobs():
+    return any(st.session_state.get(name) is not None for name in ("upload_job", "analysis_job"))
+
+
+def stop_detection():
+    state = st.session_state
+    job = state.pop("analysis_job", None)
+    if job is not None:
+        job.cancelled.set()
+        job.log("INFO", "Detection stopped.")
+        state.analysis_status = (job.snapshot()[-1], None)
+
+
+def submit_detection():
+    state = st.session_state
+    volume = state.get("volume")
+    if volume is None or has_page_jobs():
+        return
+    config = load_model_config(model_id=state.detection_model)
+    min_volume = state.detection_min_volume_value if state.detection_filter else 0.0
+    device = state.detection_device
+    threshold = state.detection_threshold
+    cached = state.get("analysis")
+    reprocess_only = cached_analysis_matches(cached, state.volume_id, config, device)
+    job = Job(volume_id=state.volume_id, reprocess_only=reprocess_only)
+    state.pop("analysis_status", None)
+    state.pop("show_upload_success", None)
+    state.analysis_job = job
+    start_job(job, run_analysis_process, volume, config, device, threshold, min_volume, cached)
+
+
+def show_progress(snapshot):
+    percent, message, since, _ = snapshot
+    st.progress(percent, text=f"{percent}% · {message} ({perf_counter() - since:.1f} s)")
+
+
+def render_operation_status():
+    upload = st.session_state.get("upload_job")
+    job = st.session_state.get("analysis_job")
+    if any(item is not None and item.future.done() for item in (upload, job)):
+        st.rerun()
+    if upload is not None and not upload.discarded:
+        show_progress(upload.snapshot())
+
+    active = job is not None and not job.discarded
+    snapshot = job.snapshot() if active else None
+    status = st.session_state.get("analysis_status")
+    if not (active or status):
+        return
+    failure = status[1] if status and isinstance(status[1], JobFailure) else None
+    if active and not job.reprocess_only:
+        show_progress(snapshot)
+    logs = snapshot[-1] if active else status[0]
+    with st.expander("Analysis log", expanded=False, key="analysis-log"):
+        st.code(logs, language="text")
+    if failure is not None and not active:
+        st.error(f"Analysis failed: {failure.message}")
+        with st.expander("Error details"):
+            st.code(failure.traceback, language="text")
+
+
+def slice_context(state):
+    return f"{state.volume_id}:{state.get('analysis_id')}:{state.get('slice_navigation', 0)}"
+
+
+def update_slice_position(axis, event):
+    state = st.session_state
+    request = state.get(f"cta-viewer-{axis}", {}).get(event)
+    volume = state.get("volume")
+    if volume is None or not isinstance(request, dict) or request.get("context") != slice_context(state):
+        return
+    index = request.get("index")
+    if type(index) is not int or not 0 <= index < volume.data.shape[axis]:
+        return
+    if event == "position":
+        state[f"slice_{axis}"] = index
+    else:
+        state[f"slice_request_{axis}"] = request
+
+
+def viewer_media_url(content, slot, identifier):
+    if content is None:
+        return None
+    # Register on full reruns so the session retains its media references.
+    url = runtime.get_instance().media_file_mgr.add(
+        content, "application/octet-stream", f"cta-viewer-{slot}", file_name=f"{identifier}.gz",
+    )
+    base = st.get_option("server.baseUrlPath").strip("/")
+    return f"/{base}{url}" if base else url
+
+
+@st.fragment
+def render_slice(title, axis, volume_url, mask_url):
+    state = st.session_state
+    volume = state.volume
+    key = f"slice_{axis}"
+    size = volume.data.shape[axis]
+    index = state.setdefault(key, default_slice_index(size, title == "Axial"))
+    context = slice_context(state)
+    request = state.pop(f"slice_request_{axis}", None)
+    if request is not None and request["context"] == context:
+        frame_index = request["index"]
+        reply = request.get("id")
+    else:
+        frame_index = index
+        reply = None
+    analysis = state.get("analysis")
+    labels = analysis.labels if analysis else None
+    image, mask = slice_rasters(volume.data, labels, axis, frame_index,
+                                state.window_level, state.window_width)
+    height, width = (volume.data.shape[i] for i in reversed(range(3)) if i != axis)
+    mount_slice(
+        key=f"cta-viewer-{axis}",
+        data=dict(
+            frame=[frame_index, image, mask], reply=reply, context=context,
+            title=title, index=index, maximum=size - 1, axis=axis, shape=list(volume.data.shape),
+            volume=state.volume_id, navigation=state.get("slice_navigation", 0),
+            analysis=state.get("analysis_id"), width=width, height=height,
+            volumeUrl=volume_url, maskUrl=mask_url, maskColor=list(MASK_RGB),
+            hasMask=analysis is not None and not analysis.lesions.empty,
+        ),
+        on_position_change=partial(update_slice_position, axis, "position"),
+        on_slice_request_change=partial(update_slice_position, axis, "slice_request"),
+    )
+
+
+@st.fragment
+def render_mask_controls():
+    state = st.session_state
+    state.setdefault("show_mask", True)
+    state.setdefault("mask_opacity", DEFAULT_MASK_OPACITY)
+    with st.container(key="cta-mask-controls"):
+        visibility_control, opacity_control = st.columns([1, 2], vertical_alignment="center")
+        with visibility_control:
+            show_mask = st.toggle("Show mask", key="show_mask")
+        with opacity_control:
+            opacity = st.slider("Mask opacity", 0.0, 1.0, step=0.05, key="mask_opacity",
+                                disabled=not show_mask)
+    st.html(f"""
+      <style>
+        .stApp {{ --cta-mask-opacity: {opacity if show_mask else 0:.2f}; }}
+        /* Reserve the controls' space while the CTA viewer decodes the mask. */
+        .stApp:not(:has([data-cta-mask-rendered="{state.analysis_id}"])) .st-key-cta-mask-controls {{
+          visibility: hidden;
+        }}
+      </style>
+    """)
+
+
+def select_lesion(table_key):
+    state = st.session_state
+    analysis = state.get("analysis")
+    rows = state[table_key].selection.rows
+    if analysis and rows and rows[0] < len(analysis.lesions):
+        center_slices_on_region(analysis.lesions.iloc[rows[0]], state.volume.data.shape)
+
+
+def sync_threshold_editor():
+    st.session_state["detection-threshold-editor"] = st.session_state.detection_threshold
+
+
+def apply_threshold_editor():
+    state = st.session_state
+    entered = state["detection-threshold-editor"]
+    threshold = state.detection_threshold if entered is None else round(entered, 2)
+    state.detection_threshold = threshold
+    state["detection-threshold-editor"] = threshold
+
+
+def save_min_volume():
+    st.session_state.detection_min_volume_value = st.session_state.detection_min_volume
+
+
+@st.fragment
+def render_detection_settings(available_models, default_index):
+    state = st.session_state
+    model_choice = st.selectbox("Model", available_models, index=default_index,
+                                format_func=lambda name: MODEL_LABELS.get(name, name),
+                                key="detection_model", filter_mode=None)
+    config = load_model_config(model_id=model_choice)
+    st.selectbox("Device", ["auto", "gpu", "cpu"],
+                 format_func=lambda device: "Auto" if device == "auto" else device.upper(),
+                 key="detection_device", filter_mode=None)
+
+    state.setdefault("detection_threshold", float(config.threshold))
+    state.setdefault("detection-threshold-editor", state.detection_threshold)
+    with st.container(key="detection-threshold-field"):
+        st.slider("Probability threshold", 0.0, 1.0, step=0.01, format="%.2f",
+                  key="detection_threshold", on_change=sync_threshold_editor)
+        st.number_input("Enter probability threshold", 0.0, 1.0, step=0.01, format="%.2f",
+                        key="detection-threshold-editor", label_visibility="collapsed",
+                        on_change=apply_threshold_editor)
+
+    state.setdefault("detection_min_volume_value", float(config.min_component_mm3))
+    if st.toggle("Filter", key="detection_filter"):
+        state.setdefault("detection_min_volume", state.detection_min_volume_value)
+        st.number_input("Minimum volume (mm³)", min_value=0.0, step=1.0,
+                        key="detection_min_volume", on_change=save_min_volume)
+    if config.missing_artifacts():
+        st.warning("Required model artifacts are missing. See the main panel.")
+
+
+def main():
+    accept_finished_jobs()
+    try:
+        base_model_config = load_model_config()
+    except Exception as exc:
+        st.error(f"Could not read config/model.yaml: {exc}")
+        st.stop()
+
+    state = st.session_state
+    with st.sidebar:
+        st.header("Data and model")
+        available_models = sorted(
+            path.stem.removeprefix("final_")
+            for path in base_model_config.models_dir.glob("final_*.pt")
+        ) or [base_model_config.model_id]
+        default_index = (available_models.index(base_model_config.model_id)
+                         if base_model_config.model_id in available_models else 0)
+        with st.form("cta_upload_form", border=False):
+            uploaded = st.file_uploader("CTA 3D (.nii, .nii.gz)", type=["nii", "gz"])
+            load_cta = st.form_submit_button(
+                "Load CTA", width="stretch", disabled=state.get("upload_job") is not None,
+            )
+        if uploaded and load_cta:
+            if state.get("upload_id") == uploaded.file_id:
+                st.info("This CTA is already loaded.")
+            else:
+                buffer = uploaded.getbuffer()
+                clear_analysis()
+                state.pop("upload_notice", None)
+                state.pop("show_upload_success", None)
+                job = Job(volume_id=uploaded.file_id)
+                state.upload_job = job
+                start_job(job, prepare_upload, uploaded.name, buffer)
+
+        upload_status = st.container(key="cta-upload-status")
+
+        render_detection_settings(available_models, default_index)
+        running = state.get("analysis_job") is not None
+        st.button(
+            "STOP" if running else "Run detection", type="primary", width="stretch",
+            disabled=not running and (state.get("volume") is None or has_page_jobs()),
+            on_click=stop_detection if running else submit_detection,
+        )
+        if state.get("volume") is not None or has_page_jobs():
+            st.button("Clear session cache", on_click=clear_cta, width="stretch")
+
+    volume = state.get("volume")
+    upload_notice = state.get("upload_notice")
+    with upload_status:
+        if isinstance(upload_notice, JobFailure):
+            st.error(upload_notice.message)
+        elif upload_notice is not None:
+            for warning in upload_notice:
+                st.warning(warning)
+            if state.get("show_upload_success"):
+                st.success("CTA is valid.")
+
+    # Register after processing submits so polling begins in the same run as the job.
+    show_status = st.fragment(run_every=0.20 if has_page_jobs() else None)(
+        render_operation_status
+    )
+
+    if volume is None:
+        show_status()
+        st.info("Select a 3D CTA file in the sidebar to begin. Data is processed locally only.")
+        missing = load_model_config(model_id=state.detection_model).missing_artifacts()
+        if missing:
+            with st.expander("Required model artifacts", expanded=True):
+                st.code("\n".join(missing))
+        st.stop()
+
+    meta_cols = st.columns(4)
+    meta_cols[0].metric("Shape", " × ".join(map(str, volume.data.shape)))
+    meta_cols[1].metric("Spacing (mm)", " × ".join(f"{v:.3g}" for v in volume.spacing))
+    meta_cols[2].metric("Orientation", "".join(volume.orientation or ("?", "?", "?")))
+    meta_cols[3].metric("Data type", str(volume.data.dtype))
+
+    show_status()
+    analysis = state.get("analysis")
+    volume_url = viewer_media_url(state.get("viewer_volume"), "volume", state.volume_id)
+    mask_url = viewer_media_url(getattr(analysis, "viewer_mask", None), "mask", state.get("analysis_id"))
+    for column, (title, axis) in zip(st.columns(3), viewer_axes(volume)):
+        with column:
+            render_slice(title, axis, volume_url, mask_url)
+    if analysis is not None:
+        if not analysis.lesions.empty:
+            render_mask_controls()
+        with st.container(key="lesion-results"):
+            st.subheader(f"Suspicious regions ({len(analysis.lesions)})")
+            table_key = f"lesion-table-{state.analysis_id}"
+            st.dataframe(analysis.lesions, width="stretch", height="content", hide_index=True,
+                         on_select=partial(select_lesion, table_key),
+                         selection_mode="single-row", key=table_key)
+
+    if toast := state.pop("analysis_toast", None):
+        job_id, message = toast
+        completion_toast(key=f"analysis-toast-{job_id}", data={"message": message})
+
+
+main()

@@ -1,0 +1,40 @@
+{
+  "schema_version": 2,
+  "dataset": "Dataset101_LargeIA",
+  "models": {
+    "nnunet": {
+      "checkpoint": "final_nnunet.pt",
+      "architecture": "ResidualEncoderUNet",
+      "epoch": 1000,
+      "sha256": "abb64e1f1a455c675b2435643ed5856a32be3a08904d42fb24776069d07117dd",
+      "size_bytes": 409698043
+    },
+    "unet": {
+      "checkpoint": "final_unet.pt",
+      "architecture": "PlainConvUNet",
+      "epoch": 1000,
+      "sha256": "1b431e78f0d6a32c81297e043bbf5302316bc746b5f727ed56cc8b613279f61b",
+      "size_bytes": 249788299
+    }
+  },
+  "input_channels": 1,
+  "classes": 2,
+  "target_spacing": [0.462890625, 0.4000244140625, 0.462890625],
+  "normalization": {
+    "scheme": "CTNormalization",
+    "clip": [59.0, 641.0],
+    "mean": 261.7395935,
+    "std": 116.8175049
+  },
+  "inference": {
+    "patch_size": [128, 128, 128],
+    "step_size": 0.5,
+    "gaussian_blending": true,
+    "tta": false,
+    "threshold": 0.5
+  },
+  "postprocessing": {
+    "closing_kernel_voxels": [7, 7, 7],
+    "remove_components_with_voxels_lte": 10
+  }
+}
