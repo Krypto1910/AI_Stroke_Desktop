@@ -32,6 +32,7 @@ def test_wait_server_detects_stopped_child():
 def test_packaged_streamlit_child_parses_server_options(monkeypatch):
     monkeypatch.setattr(sys, "argv", [
         "AI_Stroke.exe", "--streamlit-child",
+        "--global.developmentMode=false",
         "--server.address=127.0.0.1", "--server.port=43210", "--server.headless=true",
     ])
     run = Mock()
@@ -40,6 +41,7 @@ def test_packaged_streamlit_child_parses_server_options(monkeypatch):
     _run_streamlit_child()
 
     options = run.call_args.kwargs["flag_options"]
+    assert options["global_developmentMode"] is False
     assert options["server_address"] == "127.0.0.1"
     assert options["server_port"] == 43210
     assert options["server_headless"] is True

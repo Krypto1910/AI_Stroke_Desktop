@@ -64,6 +64,7 @@ class StreamlitServer:
         log_file = user_log_path()
         self.log_handle = log_file.open("a", encoding="utf-8")
         common = [
+            "--global.developmentMode=false",
             "--server.address=127.0.0.1", f"--server.port={self.port}",
             "--server.headless=true", "--server.fileWatcherType=none",
             "--server.maxUploadSize=500",
