@@ -1,2 +1,31 @@
 [server]
 maxUploadSize = 500
+
+[theme]
+base = "light"
+
+[theme.light]
+primaryColor = "#205b48"
+backgroundColor = "#f6f4ef"
+blueBackgroundColor = "#edf1f2"
+blueTextColor = "#3b5158"
+greenBackgroundColor = "#e8f1eb"
+greenTextColor = "#2d5343"
+yellowBackgroundColor = "#f5efe3"
+yellowTextColor = "#6c512e"
+redBackgroundColor = "#f6eceb"
+redTextColor = "#793e40"
+
+[theme.light.sidebar]
+backgroundColor = "#eeece6"
+
+[theme.dark]
+primaryColor = "#f2f0ec"
+blueBackgroundColor = "#252e31"
+blueTextColor = "#c3d0d3"
+greenBackgroundColor = "#22312a"
+greenTextColor = "#c1d8ca"
+yellowBackgroundColor = "#322c22"
+yellowTextColor = "#e1ceaa"
+redBackgroundColor = "#372829"
+redTextColor = "#e3bfc0"

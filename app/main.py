@@ -14,19 +14,148 @@ from visualization.slices import MASK_RGB, slice_rasters
 
 DEFAULT_MASK_OPACITY = 0.45
 MODEL_LABELS = {"nnunet": "nnUnet", "unet": "Unet", "segnet": "SegNet", "swinunetr": "SwinUNETR"}
+UPLOAD_FEEDBACK_DURATION = 3
+UPLOAD_FEEDBACK_MESSAGES = {"info": "This CTA is already loaded.", "success": "CTA is valid."}
 
 st.set_page_config(page_title="AI Stroke", layout="wide", initial_sidebar_state="expanded")
 st.html("""
 <style>
   .stApp {
-    background-image: linear-gradient(light-dark(#f5f7f9, transparent), light-dark(#f5f7f9, transparent));
+    --app-control-accent: light-dark(#205b48, #f2f0ec);
+    --app-control-foreground: light-dark(#fff, #25231f);
+    --app-run-green: light-dark(#205b48, #2b7056);
+    --app-stop-red: light-dark(#ae293d, #b9384c);
+    --app-button-text: light-dark(#214b3e, #f2f0ec);
+    --app-button-border: light-dark(#678678, #8f9690);
+    --app-button-surface: light-dark(#f9f7f2, #2d2c28);
+    --app-button-hover: light-dark(#e4eee7, #41443e);
+    --app-disabled-text: light-dark(#5d625b, #adaea6);
+    --app-disabled-border: light-dark(#b0b3aa, #777970);
+    --app-disabled-surface: light-dark(#e8e7e1, #2c2c28);
+  }
+  [data-testid="stHeader"]:has([data-testid="stToolbar"]) {
+    background-color: light-dark(#ebe8df, #24231f);
+    box-shadow: inset 0 -1px 0 light-dark(#d8d4ca, #3a3831);
+  }
+  .stApp :is([data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-secondaryFormSubmit"]):enabled {
+    color: var(--app-button-text);
+    border-color: var(--app-button-border);
+    background-color: var(--app-button-surface);
+  }
+  .stApp :is([data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-secondaryFormSubmit"]):enabled:hover {
+    border-color: var(--app-button-text);
+    background-color: var(--app-button-hover);
+  }
+  .stApp :is([data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-secondaryFormSubmit"],
+    .st-key-detection-action button):disabled {
+    opacity: 1;
+    color: var(--app-disabled-text);
+    border-color: var(--app-disabled-border);
+    background-color: var(--app-disabled-surface);
+  }
+  .st-key-load-cta {
+    --app-button-text: light-dark(#173e34, #f4fffb);
+    --app-button-border: light-dark(#487767, #91bdad);
+    --app-button-surface: light-dark(#c2ded5, #336661);
+    --app-button-hover: light-dark(#b2d4c8, #3d746e);
+  }
+  .st-key-clear-session-cache {
+    --app-button-text: light-dark(#ce062c, #ffa1ac);
+    --app-button-border: light-dark(#ed153e, #ff4660);
+    --app-button-surface: transparent;
+    --app-button-hover: transparent;
+    --app-disabled-surface: transparent;
+  }
+  .stApp .st-key-clear-session-cache button:enabled {
+    font-weight: 600;
+  }
+  .stApp .st-key-clear-session-cache button:enabled:hover {
+    box-shadow: inset 0 0 0 1px var(--app-button-text);
+  }
+  .stApp :is([data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-secondaryFormSubmit"],
+    .st-key-detection-action button):enabled:focus-visible {
+    outline: 2px solid var(--app-button-text);
+    outline-offset: 2px;
+  }
+  .stApp :is([data-testid="stAlertContainer"], .cta-upload-feedback) {
+    --cta-notice-background: light-dark(#e3edf2, #233c4a);
+    --cta-notice-text: light-dark(#183b4c, #e8f7ff);
+    --cta-notice-accent: light-dark(#386781, #89bad6);
+    background-color: var(--cta-notice-background);
+    color: var(--cta-notice-text);
+    border: 1px solid color-mix(in srgb, var(--cta-notice-accent) 52%, var(--cta-notice-background));
+    border-inline-start: 3px solid var(--cta-notice-accent);
+  }
+  .stApp :is([data-testid="stAlertContainer"]:has(> [data-testid="stAlertContentSuccess"]),
+    .cta-upload-feedback[data-kind="success"]) {
+    --cta-notice-background: light-dark(#e1efe5, #244337);
+    --cta-notice-text: light-dark(#183f30, #e7fff0);
+    --cta-notice-accent: light-dark(#367457, #89cba8);
+  }
+  .stApp [data-testid="stAlertContainer"]:has(> [data-testid="stAlertContentWarning"]) {
+    --cta-notice-background: light-dark(#f6ecd9, #48351d);
+    --cta-notice-text: light-dark(#53360e, #fff0cc);
+    --cta-notice-accent: light-dark(#92611c, #efc37a);
+  }
+  .stApp [data-testid="stAlertContainer"]:has(> [data-testid="stAlertContentError"]) {
+    --cta-notice-background: light-dark(#f6e5e8, #492a34);
+    --cta-notice-text: light-dark(#651f31, #ffeaf0);
+    --cta-notice-accent: light-dark(#aa3b50, #f6a0b1);
+  }
+  .cta-upload-feedback {
+    border-radius: .5rem;
+    padding: .75rem 1rem;
+    font-size: .875rem;
+    line-height: 1.4;
+    animation: cta-feedback-dismiss var(--cta-feedback-duration) var(--cta-feedback-delay) linear forwards;
+  }
+  @keyframes cta-feedback-dismiss {
+    0%, 86% { opacity: 1; }
+    100% { opacity: 0; display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cta-upload-feedback { animation-timing-function: step-end; }
+  }
+  .st-key-detection-action button:enabled {
+    color: white;
+    background-color: var(--detection-button-color);
+    border-color: var(--detection-button-color);
+  }
+  .st-key-detection-action button:enabled:hover {
+    background-color: color-mix(in srgb, var(--detection-button-color) 90%, black);
+    border-color: color-mix(in srgb, var(--detection-button-color) 90%, black);
+  }
+  [data-testid="stCheckbox"] label[data-selected]:not([data-disabled]):has(input[role="switch"]) > div:first-of-type > div {
+    background-color: var(--app-control-foreground);
+  }
+  [data-testid="stMain"] {
+    scrollbar-gutter: stable;
   }
   [data-testid="stMainBlockContainer"] {
     padding-top: 4rem;
+    --cta-viewer-height: clamp(300px, 40vh, 420px);
   }
   [data-testid="stMainBlockContainer"]:has(.st-key-lesion-results) {
-    --cta-viewer-height: clamp(300px, 40vh, 420px);
     padding-bottom: 4rem;
+  }
+  .st-key-cta-metadata:has([data-testid="stMetric"]),
+  .st-key-cta-status-content:has([data-testid="stProgress"], [data-testid="stExpander"], [data-testid="stAlert"]) {
+    padding-bottom: 1rem;
+  }
+  .st-key-cta-progress:has([data-testid="stProgress"]) {
+    padding-bottom: 1rem;
+  }
+  .st-key-cta-status {
+    block-size: var(--cta-status-height, auto);
+    overflow: clip;
+    overflow-anchor: none;
+    transition: block-size 220ms cubic-bezier(.22, 1, .36, 1);
+  }
+  .st-key-cta-status > * {
+    flex-shrink: 0;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .st-key-cta-status { transition: none; }
   }
   @supports selector(::-webkit-scrollbar) {
     @media (forced-colors: none) {
@@ -65,6 +194,9 @@ st.html("""
     transition: none !important;
     animation: none !important;
   }
+  [data-testid="stProgress"] [data-testid="stProgressBarTrack"] {
+    background-color: light-dark(#d2d0ca, #2d2b27);
+  }
   [data-testid="stProgress"] [role="progressbar"],
   [data-testid="stProgress"] [role="progressbar"] * {
     transition: none !important;
@@ -73,6 +205,11 @@ st.html("""
   [data-testid="stFileUploaderDropzone"]:has([data-testid="stFileUploaderDropzoneInstructions"]) {
     justify-content: center;
     align-items: center;
+    background-color: light-dark(#f7f5f0, #282723);
+    border: 1px dashed light-dark(#9ba99f, #696760);
+  }
+  [data-testid="stFileUploaderDropzone"]:has([data-testid="stFileUploaderDropzoneInstructions"]):focus-within {
+    border-color: var(--app-control-accent);
   }
   [data-testid="stFileUploaderDropzone"] > :has(button):has([data-testid="stFileUploaderDropzoneInstructions"]) {
     display: flex;
@@ -84,6 +221,37 @@ st.html("""
     align-self: center;
     justify-content: center;
     text-align: center;
+  }
+  .stApp [data-testid="stFileUploaderDropzone"] button[data-testid="stBaseButton-secondary"]:enabled {
+    color: var(--app-control-foreground);
+    background-color: var(--app-control-accent);
+    border-color: var(--app-control-accent);
+    border-radius: .375rem;
+    padding-inline: 1rem;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 14%);
+  }
+  .stApp [data-testid="stFileUploaderDropzone"] button[data-testid="stBaseButton-secondary"]:enabled:hover {
+    background-color: color-mix(in srgb, var(--app-control-accent) 90%, black);
+    border-color: var(--app-control-accent);
+  }
+  .stApp :is([data-testid="stHeader"] button, [data-testid="stSidebarCollapseButton"] button,
+    [data-testid="stFileUploader"] button[aria-label], [data-testid="stNumberInputStepDown"],
+    [data-testid="stNumberInputStepUp"], [data-testid="stElementToolbar"] button,
+    [data-testid="stCode"] button, button[aria-haspopup="listbox"]):enabled {
+    color: var(--app-button-text);
+    &:not([aria-haspopup="listbox"]):hover {
+      background-color: var(--app-button-hover);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--app-button-text);
+      outline-offset: -2px;
+    }
+  }
+  .stApp :is([data-testid="stNumberInputStepDown"], [data-testid="stNumberInputStepUp"]):disabled {
+    color: var(--app-disabled-text);
+  }
+  .stApp :is([data-testid="stElementToolbar"], [data-testid="stCode"]) button:enabled {
+    background-color: var(--app-button-surface);
   }
   section[data-testid="stSidebar"] {
     transition: transform 320ms cubic-bezier(.22, 1, .36, 1),
@@ -131,6 +299,7 @@ st.html("""
   }
   [data-testid="stExpandSidebarButton"] [data-testid="stIconMaterial"] {
     --sidebar-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 4l7 8-7 8' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-color: var(--app-button-text);
   }
   [data-testid="stExpandSidebarButton"] {
     position: fixed !important;
@@ -152,7 +321,8 @@ st.html("""
   [data-testid="stExpandSidebarButton"]:focus-visible {
     width: 30px !important;
     opacity: 1;
-    border-color: #d8dee7 !important;
+    background-color: var(--app-button-hover) !important;
+    border-color: var(--app-button-border) !important;
   }
   [data-testid="stMetricLabel"] {
     font-size: .9rem !important;
@@ -166,6 +336,16 @@ st.html("""
     text-align: center;
     font-size: .85rem;
     font-variant-numeric: tabular-nums;
+  }
+  /* Let the native dropdown trigger handle clicks across the whole read-only field. */
+  :is(.st-key-detection_model, .st-key-detection_device) input[role="combobox"] {
+    padding-inline-end: 2.5rem;
+    user-select: none;
+  }
+  :is(.st-key-detection_model, .st-key-detection_device) button[aria-haspopup="listbox"] {
+    position: absolute;
+    inset: 0;
+    justify-content: flex-end;
   }
   .st-key-detection-threshold-editor [data-testid="stNumberInputContainer"] div:has(> [data-testid="stNumberInputStepDown"]) {
     display: none;
@@ -199,6 +379,26 @@ st.html("""
 </style>
 <script>
   (() => {
+    const path = window.location.pathname;
+    const initializedKey = `aiStroke.themeInitialized:${path}`;
+    const themeKey = `stActiveTheme-${path}-v2`;
+    const options = new URLSearchParams(window.location.search).getAll("embed_options");
+    if (options.includes("dark_theme") || options.includes("light_theme")) return;
+    try {
+      if (localStorage.getItem(initializedKey)) return;
+      localStorage.setItem(initializedKey, "1");
+      const theme = localStorage.getItem(themeKey);
+      if (theme === '"Light"' || theme === '"Dark"') return;
+      localStorage.setItem(themeKey, '"Light"');
+      // Streamlit reads the stored theme at startup.
+      if (getComputedStyle(document.querySelector(".stApp")).colorScheme === "dark") {
+        window.location.reload();
+      }
+    } catch (error) {
+      if (error.name !== "SecurityError" && error.name !== "QuotaExceededError") throw error;
+    }
+  })();
+  (() => {
     const key = Symbol.for("aiStroke.selectMinimumVolume");
     if (document[key]) return;
     document[key] = true;
@@ -207,6 +407,25 @@ st.html("""
         event.target.select();
       }
     });
+  })();
+  (() => {
+    const key = Symbol.for("aiStroke.resizeStatus");
+    const main = document.querySelector('[data-testid="stMainBlockContainer"]');
+    if (document[key] || !main) return;
+    document[key] = true;
+    let content;
+    const resize = new ResizeObserver(([entry]) => {
+      const status = entry.target.closest(".st-key-cta-status");
+      status?.style.setProperty("--cta-status-height", `${entry.target.offsetHeight}px`);
+    });
+    const observeContent = () => {
+      if (content?.isConnected) return;
+      if (content) resize.unobserve(content);
+      content = main.querySelector(".st-key-cta-status-content");
+      if (content) resize.observe(content);
+    };
+    new MutationObserver(observeContent).observe(main, { childList: true, subtree: true });
+    observeContent();
   })();
 </script>
 """, unsafe_allow_javascript=True)
@@ -237,7 +456,7 @@ def clear_analysis():
     state = st.session_state
     if job := state.pop("analysis_job", None):
         job.cancelled.set()
-    for key in ("analysis", "analysis_id", "analysis_status", "analysis_toast"):
+    for key in ("analysis", "analysis_id", "analysis_status", "analysis_toast", "analysis_progress_job_id"):
         state.pop(key, None)
 
 
@@ -246,11 +465,18 @@ def clear_cta():
     if upload := state.get("upload_job"):
         upload.discarded = True
     clear_analysis()
-    for key in ("volume", "volume_id", "upload_id", "upload_notice", "show_upload_success",
+    for key in ("volume", "volume_id", "upload_id", "upload_notice", "upload_feedback",
                 "window_level", "window_width", "viewer_volume", "mask_opacity", "show_mask",
                 "slice_0", "slice_1", "slice_2", "slice_navigation",
                 "slice_request_0", "slice_request_1", "slice_request_2"):
         state.pop(key, None)
+
+
+def analysis_ready_to_accept(job):
+    # Give even a fast cached job its first progress update before publishing results.
+    return job is not None and job.future.done() and (
+        job.discarded or st.session_state.get("analysis_progress_job_id") == job.id
+    )
 
 
 def accept_finished_jobs():
@@ -267,14 +493,15 @@ def accept_finished_jobs():
                 volume, warnings, level, width, viewer_volume = result
                 state.update(volume=volume, volume_id=upload.id, upload_id=upload.volume_id,
                              window_level=level, window_width=width, upload_notice=warnings,
-                             viewer_volume=viewer_volume, show_upload_success=True)
+                             viewer_volume=viewer_volume, upload_feedback=("success", perf_counter()))
                 for title, axis in viewer_axes(volume):
                     state[f"slice_{axis}"] = default_slice_index(volume.data.shape[axis], title == "Axial")
 
     job = state.get("analysis_job")
-    if job is None or not job.future.done():
+    if not analysis_ready_to_accept(job):
         return
     del state.analysis_job
+    state.pop("analysis_progress_job_id", None)
     if job.discarded or state.get("volume_id") != job.volume_id:
         return
     result = job.future.result()
@@ -304,6 +531,7 @@ def has_page_jobs():
 def stop_detection():
     state = st.session_state
     job = state.pop("analysis_job", None)
+    state.pop("analysis_progress_job_id", None)
     if job is not None:
         job.cancelled.set()
         job.log("INFO", "Detection stopped.")
@@ -323,9 +551,16 @@ def submit_detection():
     reprocess_only = cached_analysis_matches(cached, state.volume_id, config, device)
     job = Job(volume_id=state.volume_id, reprocess_only=reprocess_only)
     state.pop("analysis_status", None)
-    state.pop("show_upload_success", None)
+    state.pop("upload_feedback", None)
     state.analysis_job = job
     start_job(job, run_analysis_process, volume, config, device, threshold, min_volume, cached)
+
+
+def toggle_detection():
+    if st.session_state.get("analysis_job") is not None:
+        stop_detection()
+    else:
+        submit_detection()
 
 
 def show_progress(snapshot):
@@ -336,26 +571,29 @@ def show_progress(snapshot):
 def render_operation_status():
     upload = st.session_state.get("upload_job")
     job = st.session_state.get("analysis_job")
-    if any(item is not None and item.future.done() for item in (upload, job)):
+    if (upload is not None and upload.future.done()) or analysis_ready_to_accept(job):
         st.rerun()
-    if upload is not None and not upload.discarded:
-        show_progress(upload.snapshot())
-
     active = job is not None and not job.discarded
     snapshot = job.snapshot() if active else None
+    with st.container(key="cta-progress", gap=None):
+        if upload is not None and not upload.discarded:
+            show_progress(upload.snapshot())
+        if active:
+            show_progress(snapshot)
+            st.session_state.analysis_progress_job_id = job.id
+
     status = st.session_state.get("analysis_status")
     if not (active or status):
         return
     failure = status[1] if status and isinstance(status[1], JobFailure) else None
-    if active and not job.reprocess_only:
-        show_progress(snapshot)
     logs = snapshot[-1] if active else status[0]
-    with st.expander("Analysis log", expanded=False, key="analysis-log"):
-        st.code(logs, language="text")
-    if failure is not None and not active:
-        st.error(f"Analysis failed: {failure.message}")
-        with st.expander("Error details"):
-            st.code(failure.traceback, language="text")
+    with st.container(key="cta-analysis-status"):
+        with st.expander("Analysis log", expanded=False, key="analysis-log"):
+            st.code(logs, language="text")
+        if failure is not None and not active:
+            st.error(f"Analysis failed: {failure.message}")
+            with st.expander("Error details"):
+                st.code(failure.traceback, language="text")
 
 
 def slice_context(state):
@@ -499,14 +737,23 @@ def render_detection_settings(available_models, default_index):
         st.warning("Required model artifacts are missing. See the main panel.")
 
 
-def main():
-    accept_finished_jobs()
-    try:
-        base_model_config = load_model_config()
-    except Exception as exc:
-        st.error(f"Could not read config/model.yaml: {exc}")
-        st.stop()
+def render_upload_feedback():
+    state = st.session_state
+    if feedback := state.get("upload_feedback"):
+        kind, shown_at = feedback
+        elapsed = perf_counter() - shown_at
+        if elapsed >= UPLOAD_FEEDBACK_DURATION:
+            state.pop("upload_feedback", None)
+            return
+        # Keep the original deadline when a sidebar or page update redraws the notice.
+        st.html(
+            f'<div class="cta-upload-feedback" role="status" data-kind="{kind}" data-shown-at="{shown_at:.6f}" '
+            f'style="--cta-feedback-duration: {UPLOAD_FEEDBACK_DURATION}s; --cta-feedback-delay: {-elapsed:.6f}s">'
+            f'{UPLOAD_FEEDBACK_MESSAGES[kind]}</div>'
+        )
 
+
+def render_sidebar(base_model_config):
     state = st.session_state
     with st.sidebar:
         st.header("Data and model")
@@ -519,64 +766,63 @@ def main():
         with st.form("cta_upload_form", border=False):
             uploaded = st.file_uploader("CTA 3D (.nii, .nii.gz)", type=["nii", "gz"])
             load_cta = st.form_submit_button(
-                "Load CTA", width="stretch", disabled=state.get("upload_job") is not None,
+                "Load CTA", key="load-cta", width="stretch", disabled=state.get("upload_job") is not None,
             )
-        if uploaded and load_cta:
-            if state.get("upload_id") == uploaded.file_id:
-                st.info("This CTA is already loaded.")
-            else:
-                buffer = uploaded.getbuffer()
-                clear_analysis()
-                state.pop("upload_notice", None)
-                state.pop("show_upload_success", None)
-                job = Job(volume_id=uploaded.file_id)
-                state.upload_job = job
-                start_job(job, prepare_upload, uploaded.name, buffer)
-
-        upload_status = st.container(key="cta-upload-status")
+        already_loaded = uploaded and load_cta and state.get("upload_id") == uploaded.file_id
+        if already_loaded:
+            state.upload_feedback = ("info", perf_counter())
+        elif uploaded and load_cta:
+            buffer = uploaded.getbuffer()
+            clear_analysis()
+            state.pop("upload_notice", None)
+            state.pop("upload_feedback", None)
+            job = Job(volume_id=uploaded.file_id)
+            state.upload_job = job
+            start_job(job, prepare_upload, uploaded.name, buffer)
 
         render_detection_settings(available_models, default_index)
         running = state.get("analysis_job") is not None
+        busy = has_page_jobs()
+        detection_color = "var(--app-stop-red)" if running else "var(--app-run-green)"
+        st.html(f"""
+          <style>
+            .st-key-detection-action {{
+              --detection-button-color: {detection_color};
+            }}
+          </style>
+        """)
         st.button(
-            "STOP" if running else "Run detection", type="primary", width="stretch",
-            disabled=not running and (state.get("volume") is None or has_page_jobs()),
-            on_click=stop_detection if running else submit_detection,
+            "Stop" if running else "Run detection", type="primary", width="stretch",
+            key="detection-action",
+            disabled=not running and (state.get("volume") is None or busy),
+            on_click=toggle_detection,
         )
-        if state.get("volume") is not None or has_page_jobs():
-            st.button("Clear session cache", on_click=clear_cta, width="stretch")
+        st.button(
+            "Clear session cache", key="clear-session-cache", on_click=clear_cta, width="stretch",
+            disabled=state.get("volume") is None and not busy,
+        )
 
-    volume = state.get("volume")
-    upload_notice = state.get("upload_notice")
-    with upload_status:
-        if isinstance(upload_notice, JobFailure):
-            st.error(upload_notice.message)
-        elif upload_notice is not None:
-            for warning in upload_notice:
-                st.warning(warning)
-            if state.get("show_upload_success"):
-                st.success("CTA is valid.")
+        with st.container(key="cta-upload-status"):
+            upload_notice = state.get("upload_notice")
+            if isinstance(upload_notice, JobFailure):
+                st.error(upload_notice.message)
+            elif upload_notice is not None:
+                for warning in upload_notice:
+                    st.warning(warning)
+            render_upload_feedback()
 
-    # Register after processing submits so polling begins in the same run as the job.
-    show_status = st.fragment(run_every=0.20 if has_page_jobs() else None)(
-        render_operation_status
-    )
 
+def render_cta_workspace(volume):
+    state = st.session_state
     if volume is None:
-        show_status()
-        st.info("Select a 3D CTA file in the sidebar to begin. Data is processed locally only.")
+        with st.container(key="cta-upload-hint"):
+            st.info("Select a 3D CTA file in the sidebar to begin. Data is processed locally only.")
         missing = load_model_config(model_id=state.detection_model).missing_artifacts()
         if missing:
             with st.expander("Required model artifacts", expanded=True):
                 st.code("\n".join(missing))
         st.stop()
 
-    meta_cols = st.columns(4)
-    meta_cols[0].metric("Shape", " × ".join(map(str, volume.data.shape)))
-    meta_cols[1].metric("Spacing (mm)", " × ".join(f"{v:.3g}" for v in volume.spacing))
-    meta_cols[2].metric("Orientation", "".join(volume.orientation or ("?", "?", "?")))
-    meta_cols[3].metric("Data type", str(volume.data.dtype))
-
-    show_status()
     analysis = state.get("analysis")
     volume_url = viewer_media_url(state.get("viewer_volume"), "volume", state.volume_id)
     mask_url = viewer_media_url(getattr(analysis, "viewer_mask", None), "mask", state.get("analysis_id"))
@@ -596,6 +842,33 @@ def main():
     if toast := state.pop("analysis_toast", None):
         job_id, message = toast
         completion_toast(key=f"analysis-toast-{job_id}", data={"message": message})
+
+
+def main():
+    accept_finished_jobs()
+    try:
+        base_model_config = load_model_config()
+    except Exception as exc:
+        st.error(f"Could not read config/model.yaml: {exc}")
+        st.stop()
+
+    render_sidebar(base_model_config)
+    # Register after processing submits so polling begins in the same run as the job.
+    show_status = st.fragment(run_every=0.20 if has_page_jobs() else None)(render_operation_status)
+    volume = st.session_state.get("volume")
+    with st.container(key="cta-layout", gap=None):
+        with st.container(key="cta-metadata", gap=None):
+            if volume is not None:
+                meta_cols = st.columns(4)
+                meta_cols[0].metric("Shape", " × ".join(map(str, volume.data.shape)))
+                meta_cols[1].metric("Spacing (mm)", " × ".join(f"{v:.3g}" for v in volume.spacing))
+                meta_cols[2].metric("Orientation", "".join(volume.orientation or ("?", "?", "?")))
+                meta_cols[3].metric("Data type", str(volume.data.dtype))
+        with st.container(key="cta-status", gap=None):
+            with st.container(key="cta-status-content", gap=None):
+                show_status()
+        with st.container(key="cta-workspace"):
+            render_cta_workspace(volume)
 
 
 main()

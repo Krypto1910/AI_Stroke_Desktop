@@ -89,9 +89,11 @@ mount_slice = component(
     .mask[hidden] { display: none; }
     .toolbar { position: absolute; top: 4px; right: 4px; display: flex; opacity: 0; }
     .viewer:hover .toolbar, .viewer:focus-within .toolbar { opacity: 1; }
-    button { border: 0; border-radius: 2px; background: #0c1117cc; color: #eef3fa;
-      cursor: pointer; font: 16px/24px sans-serif; width: 26px; padding: 0; }
-    button:hover, button[aria-pressed="true"] { background: #425064; }
+    button { border: 1px solid #8c99aa; border-radius: 2px; background: #18212d; color: #fff;
+      cursor: pointer; font: 16px/22px sans-serif; width: 26px; padding: 0; }
+    button:hover { background: #344458; }
+    button[aria-pressed="true"] { background: #465b72; border-color: #fff; }
+    button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
     .tooltip { position: absolute; pointer-events: none; padding: 4px 7px; color: #fff;
       background: #0c1117dd; font: 12px sans-serif; white-space: nowrap; }
     .selection { position: absolute; pointer-events: none; border: 1px solid #eef3fa;
