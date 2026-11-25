@@ -57,7 +57,7 @@ Test bao phủ NIfTI `.nii`/`.nii.gz`, validation, voxel↔world, resampling hì
 
 ## Build Windows và bộ cài
 
-Từ GitHub Releases, tải `AI_Stroke_Setup_0.1.0_x64.exe` và mở để cài AI Stroke trên Windows 10/11 x64. Bộ cài chứa hai checkpoint và môi trường chạy Python. Sau khi cài, mở **AI Stroke** từ Start Menu. Cửa sổ desktop dùng Microsoft Edge WebView2 Runtime.
+Mở `AI_Stroke_Setup_0.1.0_x64.exe` để cài AI Stroke trên Windows 10/11 x64. Bộ cài chứa hai checkpoint và môi trường chạy Python. Sau khi cài, mở **AI Stroke** từ Start Menu. Cửa sổ desktop dùng Microsoft Edge WebView2 Runtime.
 
 Để tự build, đặt `final_nnunet.pt` và `final_unet.pt` trong `models/` theo checksum trong manifest. Cài [Inno Setup 6](https://jrsoftware.org/inno-setup/downloads) và các dependency phát triển trong môi trường Python x64. Có thể đặt icon tại `assets/AI_Stroke.ico`.
 
@@ -68,7 +68,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
 
 Script xác minh checksum, chạy test và tạo `dist/installer/AI_Stroke_Setup_0.1.0_x64.exe`. Bộ cài giải nén một lần khi cài đặt. Để build bản có GPU, chuẩn bị sẵn PyTorch hỗ trợ CUDA trong `.venv`. Máy chạy cần driver NVIDIA tương thích với bản PyTorch đã đóng gói. Nếu ISCC không nằm trong đường dẫn mặc định, truyền `-InnoCompiler` với đường dẫn đến `ISCC.exe`.
 
-Git lưu mã nguồn và manifest. Checkpoint, dữ liệu CTA và bộ cài nằm ngoài lịch sử Git. Bộ cài được phân phối qua GitHub Releases.
+Git lưu mã nguồn và manifest. Checkpoint, dữ liệu CTA và bộ cài nằm ngoài lịch sử Git. Bộ cài CUDA có thể vượt [giới hạn 2 GiB mỗi tệp của GitHub Releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases#storage-and-bandwidth-quotas).
 
 ## Luồng và kiến trúc
 
