@@ -1,7 +1,11 @@
 import subprocess
+import sys
 from unittest.mock import Mock, patch
 
-from launcher.desktop_launcher import StreamlitServer, free_local_port, wait_for_server
+import pytest
+from streamlit.web import cli
+
+from launcher.desktop_launcher import StreamlitServer, _run_streamlit_child, free_local_port, wait_for_server
 
 
 def test_free_port_is_valid():
@@ -25,4 +29,17 @@ def test_wait_server_detects_stopped_child():
         wait_for_server("http://127.0.0.1:1", process, timeout=0.1)
 
 
-import pytest
+def test_packaged_streamlit_child_parses_server_options(monkeypatch):
+    monkeypatch.setattr(sys, "argv", [
+        "AI_Stroke.exe", "--streamlit-child",
+        "--server.address=127.0.0.1", "--server.port=43210", "--server.headless=true",
+    ])
+    run = Mock()
+    monkeypatch.setattr(cli, "_main_run", run)
+
+    _run_streamlit_child()
+
+    options = run.call_args.kwargs["flag_options"]
+    assert options["server_address"] == "127.0.0.1"
+    assert options["server_port"] == 43210
+    assert options["server_headless"] is True

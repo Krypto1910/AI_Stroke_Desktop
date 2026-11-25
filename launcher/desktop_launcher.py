@@ -103,15 +103,13 @@ class StreamlitServer:
 
 
 def _run_streamlit_child() -> None:
-    from streamlit.web import bootstrap
+    from streamlit.web.cli import main as streamlit_cli
 
-    args = sys.argv[2:]
-    flags = {}
-    for item in args:
-        if item.startswith("--") and "=" in item:
-            key, value = item[2:].split("=", 1)
-            flags[key] = value
-    bootstrap.run(str(resource_path("app/main.py")), False, [], flags)
+    streamlit_cli.main(
+        args=["run", str(resource_path("app/main.py")), *sys.argv[2:]],
+        prog_name="streamlit",
+        standalone_mode=False,
+    )
 
 
 def main() -> int:
