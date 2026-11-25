@@ -1,8 +1,5 @@
-# Model artefacts
+# Model artifacts
 
-Không đặt dữ liệu bệnh nhân tại đây. Checkpoint suy luận tuân theo quy ước
-`final_{model}.pt`, ví dụ `final_nnunet.pt` và `final_unet.pt`.
+Keep patient data out of this directory. Use the `final_{model}.pt` naming convention for inference checkpoints, for example `final_nnunet.pt` and `final_unet.pt`.
 
-Mỗi checkpoint phải chứa `config` và `model_state`. Checksum được lưu trong
-`config/model_manifest.json`. Có thể đổi thư mục model bằng biến môi trường
-`AI_STROKE_MODELS_DIR`.
+Each checkpoint must contain `config` and `model_state`. The checksums are stored in `config/model_manifest.json`. Set the `AI_STROKE_MODELS_DIR` environment variable to use a different model directory.
