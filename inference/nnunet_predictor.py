@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from types import SimpleNamespace
+from typing import Callable
 
 import numpy as np
 
@@ -14,10 +15,12 @@ from inference.base_predictor import BasePredictor, PredictionResult, ProgressCa
 class NNUNetPredictor(BasePredictor):
     """Inference from models/final_{model}.pt without an nnU-Net results folder."""
 
-    def __init__(self, config: ModelConfig, device: str, *, include_mask: bool = True):
+    def __init__(self, config: ModelConfig, device: str, *, include_mask: bool = True,
+                 wait_if_paused: Callable[[], None] | None = None):
         self.config = config
         self.device = device
         self.include_mask = include_mask
+        self.wait_if_paused = wait_if_paused
 
     def predict(self, volume: NiftiVolume, progress: ProgressCallback | None = None) -> PredictionResult:
         missing = self.config.missing_artifacts()
@@ -94,6 +97,8 @@ class NNUNetPredictor(BasePredictor):
 
         def predict_patch_with_progress(patch):
             nonlocal completed_patches, last_reported_percent, last_attempt_percent
+            if self.wait_if_paused is not None:
+                self.wait_if_paused()
             result = original_patch_predict(patch)
             completed_patches += 1
             if completed_patches == 1 and not retrying:

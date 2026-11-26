@@ -3,7 +3,8 @@ from io import BytesIO
 from pathlib import Path
 import subprocess
 import sys
-from threading import Event
+from threading import Event, Thread
+from time import monotonic, sleep
 
 import nibabel as nib
 import numpy as np
@@ -129,8 +130,8 @@ def test_export_error_keeps_completed_bundles_intact(monkeypatch, tmp_path, synt
     assert (existing / "metadata.json").read_text() == "previous"
 
 
-def test_stop_terminates_worker_and_allows_another_detection(monkeypatch, tmp_path,
-                                                           synthetic_volume):
+def test_cancel_terminates_worker_and_allows_another_detection(monkeypatch, tmp_path,
+                                                             synthetic_volume):
     monkeypatch.setenv("AI_STROKE_UPLOAD_DIR", str(tmp_path))
     config = replace(load_model_config(), models_dir=tmp_path, closing_kernel=(1, 1, 1),
                      min_component_voxels=1)
@@ -169,3 +170,69 @@ def test_stop_terminates_worker_and_allows_another_detection(monkeypatch, tmp_pa
     assert result.prediction.probability is probability
     assert np.all(result.labels == 1)
     assert "Reusing the probability map" in job.snapshot()[-1]
+
+
+def test_worker_can_pause_and_continue_without_restarting(monkeypatch, tmp_path):
+    script = """
+import json
+from pathlib import Path
+import sys
+from threading import Event, Thread
+from time import sleep
+
+from app.state.analysis_worker import _watch_parent
+
+directory = Path(sys.argv[1])
+
+class ResumeGate(Event):
+    def clear(self):
+        super().clear()
+        (directory / 'paused').touch()
+
+gate = ResumeGate()
+gate.set()
+Thread(target=_watch_parent, args=(gate,), daemon=True).start()
+
+with (directory / 'events.jsonl').open('a', encoding='utf-8') as stream:
+    for progress in (0.4, 0.8):
+        if progress == 0.8:
+            while not (directory / 'next_patch').exists():
+                sleep(0.01)
+            (directory / 'waiting_for_gate').touch()
+        gate.wait()
+        stream.write(json.dumps(['progress', progress, 'Inference patches']) + '\\n')
+        stream.flush()
+"""
+    popen = subprocess.Popen
+    processes = []
+
+    def start_test_process(args, **kwargs):
+        process = popen([sys.executable, "-c", script, args[-1]], **kwargs)
+        processes.append(process)
+        return process
+
+    def wait_until(condition):
+        deadline = monotonic() + 10
+        while not condition():
+            assert monotonic() < deadline
+            sleep(0.01)
+
+    monkeypatch.setattr(analysis_worker.subprocess, "Popen", start_test_process)
+    job = tasks.Job("cta")
+    worker = Thread(target=analysis_worker._watch_process, args=(job, tmp_path), daemon=True)
+    worker.start()
+    try:
+        wait_until(lambda: job.snapshot()[0] == 40)
+        job.paused.set()
+        wait_until((tmp_path / "paused").exists)
+        (tmp_path / "next_patch").touch()
+        wait_until((tmp_path / "waiting_for_gate").exists)
+        assert processes[0].poll() is None
+        assert job.snapshot()[0] == 40
+        job.paused.clear()
+        wait_until(lambda: job.snapshot()[0] == 80)
+    finally:
+        job.cancelled.set()
+        worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert len(processes) == 1

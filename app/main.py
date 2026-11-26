@@ -8,7 +8,7 @@ from streamlit import runtime
 from app.components.completion_toast import completion_toast
 from app.components.slice_viewer import mount_slice
 from app.state.analysis_worker import run_analysis_process
-from app.state.tasks import Job, JobFailure, cached_analysis_matches, prepare_upload, start_job
+from app.state.tasks import AnalysisJobLease, Job, JobFailure, cached_analysis_matches, prepare_upload, start_job
 from core.config import load_model_config
 from visualization.slices import MASK_RGB, slice_rasters
 
@@ -23,8 +23,8 @@ st.html("""
   .stApp {
     --app-control-accent: light-dark(#205b48, #f2f0ec);
     --app-control-foreground: light-dark(#fff, #25231f);
-    --app-run-green: light-dark(#205b48, #2b7056);
-    --app-stop-red: light-dark(#ae293d, #b9384c);
+    --app-run-green: light-dark(#205b48, #00a53c);
+    --app-stop-red: light-dark(#ae293d, #d40028);
     --app-button-text: light-dark(#214b3e, #f2f0ec);
     --app-button-border: light-dark(#678678, #8f9690);
     --app-button-surface: light-dark(#f9f7f2, #2d2c28);
@@ -37,13 +37,15 @@ st.html("""
     background-color: light-dark(#ebe8df, #24231f);
     box-shadow: inset 0 -1px 0 light-dark(#d8d4ca, #3a3831);
   }
-  .stApp :is([data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-secondaryFormSubmit"]):enabled {
+  .stApp :is([data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-secondaryFormSubmit"],
+    .st-key-detection-action button):enabled {
     color: var(--app-button-text);
     border-color: var(--app-button-border);
     background-color: var(--app-button-surface);
   }
-  .stApp :is([data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-secondaryFormSubmit"]):enabled:hover {
-    border-color: var(--app-button-text);
+  .stApp :is([data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-secondaryFormSubmit"],
+    .st-key-detection-action button):enabled:hover {
+    border-color: var(--app-button-hover-border, var(--app-button-text));
     background-color: var(--app-button-hover);
   }
   .stApp :is([data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-secondaryFormSubmit"],
@@ -54,27 +56,30 @@ st.html("""
     background-color: var(--app-disabled-surface);
   }
   .st-key-load-cta {
-    --app-button-text: light-dark(#173e34, #f4fffb);
-    --app-button-border: light-dark(#487767, #91bdad);
-    --app-button-surface: light-dark(#c2ded5, #336661);
-    --app-button-hover: light-dark(#b2d4c8, #3d746e);
+    --app-button-text: #fff;
+    --app-button-border: light-dark(#122c52, #629dcc);
+    --app-button-surface: light-dark(#19365f, #1472b3);
+    --app-button-hover: light-dark(#122c52, #0e609b);
+    --app-button-hover-border: light-dark(#fff, transparent);
+    --app-button-focus: var(--app-button-border);
   }
   .st-key-clear-session-cache {
-    --app-button-text: light-dark(#ce062c, #ffa1ac);
-    --app-button-border: light-dark(#ed153e, #ff4660);
+    --app-button-text: light-dark(#ce062c, #d40028);
+    --app-button-border: light-dark(#ed153e, #d40028);
     --app-button-surface: transparent;
-    --app-button-hover: transparent;
+    --app-button-hover: light-dark(#f8dce1, #28181e);
     --app-disabled-surface: transparent;
   }
   .stApp .st-key-clear-session-cache button:enabled {
     font-weight: 600;
+    & p { font-weight: inherit; }
   }
   .stApp .st-key-clear-session-cache button:enabled:hover {
-    box-shadow: inset 0 0 0 1px var(--app-button-text);
+    font-weight: 700;
   }
   .stApp :is([data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-secondaryFormSubmit"],
     .st-key-detection-action button):enabled:focus-visible {
-    outline: 2px solid var(--app-button-text);
+    outline: 2px solid var(--app-button-focus, var(--app-button-text));
     outline-offset: 2px;
   }
   .stApp :is([data-testid="stAlertContainer"], .cta-upload-feedback) {
@@ -116,14 +121,13 @@ st.html("""
   @media (prefers-reduced-motion: reduce) {
     .cta-upload-feedback { animation-timing-function: step-end; }
   }
-  .st-key-detection-action button:enabled {
-    color: white;
-    background-color: var(--detection-button-color);
-    border-color: var(--detection-button-color);
-  }
-  .st-key-detection-action button:enabled:hover {
-    background-color: color-mix(in srgb, var(--detection-button-color) 90%, black);
-    border-color: color-mix(in srgb, var(--detection-button-color) 90%, black);
+  .st-key-detection-action {
+    --app-button-hover-border: light-dark(#fff, transparent);
+    --app-button-text: #fff;
+    --app-button-surface: var(--detection-button-color);
+    --app-button-border: var(--detection-button-color);
+    --app-button-hover: color-mix(in srgb, var(--detection-button-color) 85%, black);
+    --app-button-focus: var(--app-control-accent);
   }
   [data-testid="stCheckbox"] label[data-selected]:not([data-disabled]):has(input[role="switch"]) > div:first-of-type > div {
     background-color: var(--app-control-foreground);
@@ -456,7 +460,8 @@ def clear_analysis():
     state = st.session_state
     if job := state.pop("analysis_job", None):
         job.cancelled.set()
-    for key in ("analysis", "analysis_id", "analysis_status", "analysis_toast", "analysis_progress_job_id"):
+    for key in ("analysis", "analysis_id", "analysis_status", "analysis_toast",
+                "analysis_progress_job_id", "analysis_progress", "analysis_job_lease"):
         state.pop(key, None)
 
 
@@ -474,7 +479,7 @@ def clear_cta():
 
 def analysis_ready_to_accept(job):
     # Give even a fast cached job its first progress update before publishing results.
-    return job is not None and job.future.done() and (
+    return job is not None and not job.paused.is_set() and job.future.done() and (
         job.discarded or st.session_state.get("analysis_progress_job_id") == job.id
     )
 
@@ -501,6 +506,7 @@ def accept_finished_jobs():
     if not analysis_ready_to_accept(job):
         return
     del state.analysis_job
+    state.pop("analysis_job_lease", None)
     state.pop("analysis_progress_job_id", None)
     if job.discarded or state.get("volume_id") != job.volume_id:
         return
@@ -521,21 +527,12 @@ def accept_finished_jobs():
                 f"detected {len(result.lesions)} suspicious regions.")
         state.analysis_toast = (job.id, f"Completed on {result.device_label}.")
     status = result if isinstance(result, JobFailure) else result.device_label
-    state.analysis_status = (job.snapshot()[-1], status)
+    state.analysis_progress = job.snapshot()
+    state.analysis_status = (state.analysis_progress[-1], status)
 
 
 def has_page_jobs():
     return any(st.session_state.get(name) is not None for name in ("upload_job", "analysis_job"))
-
-
-def stop_detection():
-    state = st.session_state
-    job = state.pop("analysis_job", None)
-    state.pop("analysis_progress_job_id", None)
-    if job is not None:
-        job.cancelled.set()
-        job.log("INFO", "Detection stopped.")
-        state.analysis_status = (job.snapshot()[-1], None)
 
 
 def submit_detection():
@@ -553,19 +550,31 @@ def submit_detection():
     state.pop("analysis_status", None)
     state.pop("upload_feedback", None)
     state.analysis_job = job
+    state.analysis_job_lease = AnalysisJobLease(job)
     start_job(job, run_analysis_process, volume, config, device, threshold, min_volume, cached)
 
 
 def toggle_detection():
-    if st.session_state.get("analysis_job") is not None:
-        stop_detection()
-    else:
+    state = st.session_state
+    job = state.get("analysis_job")
+    if job is None:
         submit_detection()
+    elif job.paused.is_set():
+        job.log("INFO", "Detection resumed.")
+        job.paused.clear()
+    else:
+        job.paused.set()
+        job.log("INFO", "Detection paused.")
+        state.analysis_progress = job.snapshot()
 
 
-def show_progress(snapshot):
+def show_progress(snapshot, *, paused=False, finished=False):
     percent, message, since, _ = snapshot
-    st.progress(percent, text=f"{percent}% · {message} ({perf_counter() - since:.1f} s)")
+    if paused:
+        message = f"Paused · {message}"
+    elif not finished:
+        message = f"{message} ({perf_counter() - since:.1f} s)"
+    st.progress(percent, text=f"{percent}% · {message}")
 
 
 def render_operation_status():
@@ -574,12 +583,14 @@ def render_operation_status():
     if (upload is not None and upload.future.done()) or analysis_ready_to_accept(job):
         st.rerun()
     active = job is not None and not job.discarded
-    snapshot = job.snapshot() if active else None
+    paused = active and job.paused.is_set()
+    snapshot = job.snapshot() if active and not paused else st.session_state.get("analysis_progress")
     with st.container(key="cta-progress", gap=None):
         if upload is not None and not upload.discarded:
             show_progress(upload.snapshot())
+        if snapshot is not None:
+            show_progress(snapshot, paused=paused, finished=not active)
         if active:
-            show_progress(snapshot)
             st.session_state.analysis_progress_job_id = job.id
 
     status = st.session_state.get("analysis_status")
@@ -709,30 +720,30 @@ def save_min_volume():
 
 
 @st.fragment
-def render_detection_settings(available_models, default_index):
+def render_detection_settings(available_models, default_index, disabled):
     state = st.session_state
     model_choice = st.selectbox("Model", available_models, index=default_index,
                                 format_func=lambda name: MODEL_LABELS.get(name, name),
-                                key="detection_model", filter_mode=None)
+                                key="detection_model", filter_mode=None, disabled=disabled)
     config = load_model_config(model_id=model_choice)
     st.selectbox("Device", ["auto", "gpu", "cpu"],
                  format_func=lambda device: "Auto" if device == "auto" else device.upper(),
-                 key="detection_device", filter_mode=None)
+                 key="detection_device", filter_mode=None, disabled=disabled)
 
     state.setdefault("detection_threshold", float(config.threshold))
     state.setdefault("detection-threshold-editor", state.detection_threshold)
     with st.container(key="detection-threshold-field"):
         st.slider("Probability threshold", 0.0, 1.0, step=0.01, format="%.2f",
-                  key="detection_threshold", on_change=sync_threshold_editor)
+                  key="detection_threshold", on_change=sync_threshold_editor, disabled=disabled)
         st.number_input("Enter probability threshold", 0.0, 1.0, step=0.01, format="%.2f",
                         key="detection-threshold-editor", label_visibility="collapsed",
-                        on_change=apply_threshold_editor)
+                        on_change=apply_threshold_editor, disabled=disabled)
 
     state.setdefault("detection_min_volume_value", float(config.min_component_mm3))
-    if st.toggle("Filter", key="detection_filter"):
+    if st.toggle("Filter", key="detection_filter", disabled=disabled):
         state.setdefault("detection_min_volume", state.detection_min_volume_value)
         st.number_input("Minimum volume (mm³)", min_value=0.0, step=1.0,
-                        key="detection_min_volume", on_change=save_min_volume)
+                        key="detection_min_volume", on_change=save_min_volume, disabled=disabled)
     if config.missing_artifacts():
         st.warning("Required model artifacts are missing. See the main panel.")
 
@@ -755,6 +766,9 @@ def render_upload_feedback():
 
 def render_sidebar(base_model_config):
     state = st.session_state
+    analysis_job = state.get("analysis_job")
+    paused = analysis_job is not None and analysis_job.paused.is_set()
+    running = analysis_job is not None and not paused
     with st.sidebar:
         st.header("Data and model")
         available_models = sorted(
@@ -764,25 +778,23 @@ def render_sidebar(base_model_config):
         default_index = (available_models.index(base_model_config.model_id)
                          if base_model_config.model_id in available_models else 0)
         with st.form("cta_upload_form", border=False):
-            uploaded = st.file_uploader("CTA 3D (.nii, .nii.gz)", type=["nii", "gz"])
+            uploaded = st.file_uploader("CTA 3D (.nii, .nii.gz)", type=["nii", "gz"],
+                                        disabled=analysis_job is not None)
             load_cta = st.form_submit_button(
-                "Load CTA", key="load-cta", width="stretch", disabled=state.get("upload_job") is not None,
+                "Load CTA", key="load-cta", width="stretch", disabled=has_page_jobs(),
             )
         already_loaded = uploaded and load_cta and state.get("upload_id") == uploaded.file_id
         if already_loaded:
             state.upload_feedback = ("info", perf_counter())
-        elif uploaded and load_cta:
+        elif uploaded and load_cta and not has_page_jobs():
             buffer = uploaded.getbuffer()
-            clear_analysis()
             state.pop("upload_notice", None)
             state.pop("upload_feedback", None)
             job = Job(volume_id=uploaded.file_id)
             state.upload_job = job
             start_job(job, prepare_upload, uploaded.name, buffer)
 
-        render_detection_settings(available_models, default_index)
-        running = state.get("analysis_job") is not None
-        busy = has_page_jobs()
+        render_detection_settings(available_models, default_index, disabled=analysis_job is not None)
         detection_color = "var(--app-stop-red)" if running else "var(--app-run-green)"
         st.html(f"""
           <style>
@@ -792,14 +804,15 @@ def render_sidebar(base_model_config):
           </style>
         """)
         st.button(
-            "Stop" if running else "Run detection", type="primary", width="stretch",
+            "Stop" if running else "Continue" if paused else "Run detection",
+            type="primary", width="stretch",
             key="detection-action",
-            disabled=not running and (state.get("volume") is None or busy),
+            disabled=analysis_job is None and (state.get("volume") is None or has_page_jobs()),
             on_click=toggle_detection,
         )
         st.button(
             "Clear session cache", key="clear-session-cache", on_click=clear_cta, width="stretch",
-            disabled=state.get("volume") is None and not busy,
+            disabled=state.get("volume") is None and not has_page_jobs(),
         )
 
         with st.container(key="cta-upload-status"):
@@ -854,7 +867,9 @@ def main():
 
     render_sidebar(base_model_config)
     # Register after processing submits so polling begins in the same run as the job.
-    show_status = st.fragment(run_every=0.20 if has_page_jobs() else None)(render_operation_status)
+    job = st.session_state.get("analysis_job")
+    polling = st.session_state.get("upload_job") is not None or (job is not None and not job.paused.is_set())
+    show_status = st.fragment(run_every=0.20 if polling else None)(render_operation_status)
     volume = st.session_state.get("volume")
     with st.container(key="cta-layout", gap=None):
         with st.container(key="cta-metadata", gap=None):

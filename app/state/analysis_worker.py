@@ -8,7 +8,7 @@ import pickle
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from traceback import format_exc
 from weakref import finalize
 
@@ -55,9 +55,12 @@ def _keep_workspace(workspace, arrays):
 
 def run_analysis_process(job: Job, volume: NiftiVolume, config, preference, threshold,
                          min_volume, cached: Analysis | None) -> Analysis | JobFailure | None:
-    """Run detection outside the UI process so STOP can interrupt native operations."""
+    """Run detection outside the UI process and retain its state while paused."""
     job.report(0, "Waiting for the inference worker")
     while not job.cancelled.is_set():
+        if job.paused.is_set():
+            job.cancelled.wait(0.025)
+            continue
         if _analysis_slot.acquire(timeout=0.025):
             try:
                 if not job.cancelled.is_set():
@@ -147,10 +150,17 @@ def _watch_process(job, directory):
                 else:
                     job.log(value, message)
 
+        sent_pause = False
         try:
             while process.poll() is None:
                 if job.cancelled.wait(0.025):
                     return
+                paused = job.paused.is_set()
+                if paused != sent_pause:
+                    with suppress(BrokenPipeError):
+                        process.stdin.write(b"P" if paused else b"R")
+                        process.stdin.flush()
+                    sent_pause = paused
                 drain_events()
             if job.cancelled.is_set():
                 return
@@ -164,14 +174,16 @@ def _watch_process(job, directory):
 
 
 class _WorkerEvents:
-    def __init__(self, volume_id, stream):
+    def __init__(self, volume_id, stream, resume):
         self.volume_id = volume_id
         self.stream = stream
+        self.wait_if_paused = resume.wait
 
     def log(self, level, message):
         self._write("log", level, message)
 
     def report(self, value, message):
+        self.wait_if_paused()
         self._write("progress", value, message)
 
     def _write(self, kind, value, message):
@@ -179,10 +191,19 @@ class _WorkerEvents:
         self.stream.flush()
 
 
-def _exit_with_parent():
-    # The pipe stays open in Streamlit while the worker is alive.
+def _read_worker_commands(fd, resume):
+    while command := os.read(fd, 1):
+        if command == b"P":
+            resume.clear()
+        elif command == b"R":
+            resume.set()
+    os._exit(1)
+
+
+def _watch_parent(resume):
+    # The same pipe carries pause/resume and detects a parent exit via EOF.
     try:
-        data = os.read(0, 1)
+        _read_worker_commands(0, resume)
     except OSError:
         if os.name != "nt":
             return
@@ -194,21 +215,21 @@ def _exit_with_parent():
             get_std_handle.restype = ctypes.c_void_p
             fd = msvcrt.open_osfhandle(get_std_handle(-10), os.O_RDONLY | os.O_BINARY)
             try:
-                data = os.read(fd, 1)
+                _read_worker_commands(fd, resume)
             finally:
                 os.close(fd)
         except (OSError, TypeError):
             return
-    if not data:
-        os._exit(1)
 
 
 def worker_main(directory):
     directory = Path(directory)
-    Thread(target=_exit_with_parent, daemon=True).start()
+    resume = Event()
+    resume.set()
+    Thread(target=_watch_parent, args=(resume,), daemon=True).start()
     request = pickle.loads((directory / "request.pkl").read_bytes())
     with (directory / "events.jsonl").open("a", encoding="utf-8", newline="\n") as stream:
-        events = _WorkerEvents(request["volume_id"], stream)
+        events = _WorkerEvents(request["volume_id"], stream, resume)
         try:
             result = _analyze_request(events, request, directory)
         except Exception as exc:
@@ -236,7 +257,7 @@ def _analyze_request(events, request, directory):
     analysis = analyze_source(
         events, request["shape"], request["affine"], load_volume, request["config"],
         request["preference"], request["threshold"], request["min_volume"], cached, cached_device,
-        reprocess_only=request["reprocess_only"],
+        reprocess_only=request["reprocess_only"], wait_if_paused=events.wait_if_paused,
     )
     events.report(0.99, "Preparing results")
     np.save(directory / "labels.npy", analysis.labels, allow_pickle=False)

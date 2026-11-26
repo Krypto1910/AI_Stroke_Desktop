@@ -42,6 +42,7 @@ class Job:
     discarded: bool = False
     reprocess_only: bool = False
     cancelled: Event = field(default_factory=Event)
+    paused: Event = field(default_factory=Event)
     _lock: Lock = field(default_factory=Lock)
     _progress: tuple[int, str, float] = (0, "Queued", 0.0)
     _logs: list[str] = field(default_factory=list)
@@ -70,6 +71,12 @@ class Job:
 class JobFailure:
     message: str
     traceback: str
+
+
+class AnalysisJobLease:
+    def __init__(self, job: Job):
+        # A disconnected session must not leave a paused worker holding the GPU.
+        finalize(self, job.cancelled.set)
 
 
 def start_job(job: Job, function: Callable, *args) -> None:
@@ -184,7 +191,7 @@ def analyze(job: Job, volume: NiftiVolume, config: ModelConfig, preference: str,
 
 def analyze_source(job, shape, affine, load_volume, config, preference, threshold,
                    min_volume, cached, cached_device: DeviceInfo | None = None,
-                   *, reprocess_only: bool = False) -> Analysis:
+                   *, reprocess_only: bool = False, wait_if_paused=None) -> Analysis:
     job.report(0, "Selecting device")
     version = _checkpoint_version(config.model_path)
     prefix = (job.volume_id, version, config.model_id, preference)
@@ -206,7 +213,8 @@ def analyze_source(job, shape, affine, load_volume, config, preference, threshol
         with _model_lock:
             job.report(0, "Loading inference libraries")
             started = perf_counter()
-            predictor = create_predictor("nnunet", config, device.torch_device, include_mask=False)
+            predictor = create_predictor("nnunet", config, device.torch_device, include_mask=False,
+                                         wait_if_paused=wait_if_paused)
             prediction = predictor.predict(load_volume(), lambda value, text: job.report(min(0.94, value), text))
         if _checkpoint_version(config.model_path) != version:
             raise RuntimeError("The checkpoint changed during inference. Run detection again.")
