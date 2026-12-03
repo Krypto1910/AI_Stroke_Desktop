@@ -50,6 +50,24 @@ def measure_components(labels, affine, probability=None) -> pd.DataFrame:
     return pd.DataFrame.from_records(records, columns=LESION_COLUMNS)
 
 
+def lesion_focus_voxel(labels, affine, lesion):
+    """Find a voxel belonging to the lesion near its measured center."""
+    center = np.array([lesion.center_i, lesion.center_j, lesion.center_k])
+    nearest = tuple(np.rint(center).astype(int).tolist())
+    if labels[nearest] == lesion.lesion_id:
+        return nearest
+
+    bounds = [tuple(map(int, part.split(":"))) for part in (lesion.bbox_i, lesion.bbox_j, lesion.bbox_k)]
+    region = tuple(slice(low, high + 1) for low, high in bounds)
+    coords = np.argwhere(labels[region] == lesion.lesion_id)
+    if not coords.size:
+        return None
+    coords += [low for low, _ in bounds]
+    world_offsets = (coords - center) @ np.asarray(affine)[:3, :3].T
+    index = np.argmin(np.einsum("ij,ij->i", world_offsets, world_offsets))
+    return tuple(coords[index].tolist())
+
+
 def _max_diameter(coords, affine) -> float:
     if len(coords) <= 1:
         return 0.0

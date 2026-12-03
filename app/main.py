@@ -1,26 +1,37 @@
 from __future__ import annotations
 
 from functools import partial
+from os import getenv
 from time import perf_counter
 import streamlit as st
 from streamlit import runtime
 
 from app.components.completion_toast import completion_toast
 from app.components.slice_viewer import mount_slice
+from app.components.volume_viewer import mount_mask_controls, mount_volume, three_module_bytes
 from app.state.analysis_worker import run_analysis_process
 from app.state.tasks import AnalysisJobLease, Job, JobFailure, cached_analysis_matches, prepare_upload, start_job
 from core.config import load_model_config
+from postprocessing.measurements import lesion_focus_voxel
 from visualization.slices import MASK_RGB, slice_rasters
+from visualization.volume_preview import pack_mask_preview, pack_volume_preview
 
-DEFAULT_MASK_OPACITY = 0.45
+DEFAULT_MASK_OPACITY = 0.5
+DEBUG_MODE = getenv("AI_STROKE_VIEW_MODE", "preview").strip().lower() == "debug"
 MODEL_LABELS = {"nnunet": "nnUnet", "unet": "Unet", "segnet": "SegNet", "swinunetr": "SwinUNETR"}
-UPLOAD_FEEDBACK_DURATION = 3
+UPLOAD_FEEDBACK_DURATION = 5
 UPLOAD_FEEDBACK_MESSAGES = {"info": "This CTA is already loaded.", "success": "CTA is valid."}
 
 st.set_page_config(page_title="AI Stroke", layout="wide", initial_sidebar_state="expanded")
 st.html("""
 <style>
   .stApp {
+    --cta-viewer-progress: #fff;
+    --cta-viewer-slider-label-width: 4.2rem;
+    --cta-viewer-slider-value-width: 3ch;
+    --cta-viewer-slider-ink: #fbf9f6;
+    --cta-viewer-slider-track: rgb(255 255 255 / 34%);
+    --app-load-cta-dark: #1472b3;
     --app-control-accent: light-dark(#205b48, #f2f0ec);
     --app-control-foreground: light-dark(#fff, #25231f);
     --app-run-green: light-dark(#205b48, #00a53c);
@@ -58,7 +69,7 @@ st.html("""
   .st-key-load-cta {
     --app-button-text: #fff;
     --app-button-border: light-dark(#122c52, #629dcc);
-    --app-button-surface: light-dark(#19365f, #1472b3);
+    --app-button-surface: light-dark(#19365f, var(--app-load-cta-dark));
     --app-button-hover: light-dark(#122c52, #0e609b);
     --app-button-hover-border: light-dark(#fff, transparent);
     --app-button-focus: var(--app-button-border);
@@ -142,12 +153,51 @@ st.html("""
   [data-testid="stMainBlockContainer"]:has(.st-key-lesion-results) {
     padding-bottom: 4rem;
   }
-  .st-key-cta-metadata:has([data-testid="stMetric"]),
-  .st-key-cta-status-content:has([data-testid="stProgress"], [data-testid="stExpander"], [data-testid="stAlert"]) {
+  .st-key-cta-review-layout {
+    --cta-grid-column: max(11.5rem, calc((100% - 2rem) / 3));
+    --cta-viewer-border: light-dark(#fff, #898991);
+    overflow-x: auto;
+    scroll-margin-block-start: 4rem;
+  }
+  .st-key-cta-review-layout [data-testid="stHorizontalBlock"] {
+    display: grid;
+    grid-template-columns: repeat(2, var(--cta-grid-column));
+    gap: 0;
+  }
+  .st-key-cta-review-layout [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+    position: relative;
+    width: auto;
+    min-width: 0;
+  }
+  .st-key-cta-review-layout [data-testid="stColumn"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    border-block-start: 1px solid var(--cta-viewer-border);
+    border-inline-start: 1px solid var(--cta-viewer-border);
+  }
+  .st-key-cta-review-layout [data-testid="stColumn"]:last-child::after {
+    border-inline-end: 1px solid var(--cta-viewer-border);
+  }
+  .st-key-cta-review-lower-row [data-testid="stColumn"]::after {
+    border-block-end: 1px solid var(--cta-viewer-border);
+  }
+  .st-key-cta-mask-controls { padding-bottom: .5rem; }
+  .st-key-cta-review-layout .st-key-cta-mask-controls {
+    width: calc(2 * var(--cta-grid-column));
+    max-width: none;
+    padding-bottom: 1.25rem;
+  }
+  .st-key-cta-metadata:has([data-testid="stMetric"]) {
     padding-bottom: 1rem;
   }
+  .st-key-cta-status-content:has([data-testid="stProgress"], [data-testid="stExpander"], [data-testid="stAlert"]) {
+    padding-bottom: 1.5rem;
+  }
   .st-key-cta-progress:has([data-testid="stProgress"]) {
-    padding-bottom: 1rem;
+    padding-bottom: .5rem;
   }
   .st-key-cta-status {
     block-size: var(--cta-status-height, auto);
@@ -188,9 +238,15 @@ st.html("""
       }
     }
   }
+  .st-key-analysis-log [data-testid="stExpanderDetails"] {
+    padding-block: .375rem;
+  }
+  .st-key-analysis-log pre {
+    padding-block: .25rem;
+  }
   .st-key-analysis-log pre code {
     display: block;
-    max-height: 5lh;
+    max-height: 4lh;
     overflow: auto;
   }
   .stApp [data-stale="true"] {
@@ -418,6 +474,24 @@ st.html("""
     if (document[key] || !main) return;
     document[key] = true;
     let content;
+    let previousLog;
+    let previousText;
+    const scrollLogToEnd = (opened = false) => {
+      const log = content?.querySelector(".st-key-analysis-log pre code");
+      if (!log || log.closest("details")?.open === false) return;
+      const text = log.textContent;
+      if (opened || log !== previousLog || text !== previousText) {
+        log.scrollTop = log.scrollHeight;
+        previousLog = log;
+        previousText = text;
+      }
+    };
+    const logChanges = new MutationObserver(() => scrollLogToEnd());
+    main.addEventListener("toggle", event => {
+      if (event.target.open && event.target.matches(".st-key-analysis-log details")) {
+        scrollLogToEnd(true);
+      }
+    }, true);
     const resize = new ResizeObserver(([entry]) => {
       const status = entry.target.closest(".st-key-cta-status");
       status?.style.setProperty("--cta-status-height", `${entry.target.offsetHeight}px`);
@@ -425,8 +499,13 @@ st.html("""
     const observeContent = () => {
       if (content?.isConnected) return;
       if (content) resize.unobserve(content);
+      logChanges.disconnect();
       content = main.querySelector(".st-key-cta-status-content");
-      if (content) resize.observe(content);
+      if (content) {
+        resize.observe(content);
+        logChanges.observe(content, { childList: true, characterData: true, subtree: true });
+        scrollLogToEnd();
+      }
     };
     new MutationObserver(observeContent).observe(main, { childList: true, subtree: true });
     observeContent();
@@ -450,10 +529,15 @@ def viewer_axes(volume):
 
 
 def center_slices_on_region(region, shape):
+    center = (region.center_i, region.center_j, region.center_k)
+    set_review_slices(tuple(min(max(round(coordinate), 0), size - 1) for coordinate, size in zip(center, shape)))
+
+
+def set_review_slices(indices):
     state = st.session_state
     state.slice_navigation = state.get("slice_navigation", 0) + 1
-    for axis, coordinate in enumerate((region.center_i, region.center_j, region.center_k)):
-        state[f"slice_{axis}"] = min(max(round(coordinate), 0), shape[axis] - 1)
+    for axis, index in enumerate(indices):
+        state[f"slice_{axis}"] = index
 
 
 def clear_analysis():
@@ -461,7 +545,8 @@ def clear_analysis():
     if job := state.pop("analysis_job", None):
         job.cancelled.set()
     for key in ("analysis", "analysis_id", "analysis_status", "analysis_toast",
-                "analysis_progress_job_id", "analysis_progress", "analysis_job_lease"):
+                "analysis_progress_job_id", "analysis_progress", "analysis_job_lease",
+                "volume_preview_mask", "volume_target"):
         state.pop(key, None)
 
 
@@ -471,7 +556,8 @@ def clear_cta():
         upload.discarded = True
     clear_analysis()
     for key in ("volume", "volume_id", "upload_id", "upload_notice", "upload_feedback",
-                "window_level", "window_width", "viewer_volume", "mask_opacity", "show_mask",
+                "window_level", "window_width", "viewer_volume", "volume_preview", "volume_preview_window",
+                "mask_opacity", "show_mask", "render_3d", "display_roi",
                 "slice_0", "slice_1", "slice_2", "slice_navigation",
                 "slice_request_0", "slice_request_1", "slice_request_2"):
         state.pop(key, None)
@@ -515,20 +601,22 @@ def accept_finished_jobs():
         previous = state.get("analysis")
         state.analysis = result
         state.analysis_id = job.id
+        state.pop("volume_preview_mask", None)
+        state.pop("volume_target", None)
         if not job.reprocess_only or previous is None or previous.lesions.empty:
-            state.show_mask = True
+            state.show_mask = state.get("show_mask", True) if DEBUG_MODE else True
             if not result.lesions.empty:
                 largest = result.lesions.loc[result.lesions["voxel_count"].idxmax()]
                 center_slices_on_region(largest, state.volume.data.shape)
-                if state.get("mask_opacity") == 0:
+                if not DEBUG_MODE and state.get("mask_opacity") == 0:
                     state.mask_opacity = DEFAULT_MASK_OPACITY
         job.report(1, "Analysis complete")
         job.log("SUCCESS", f"Analysis committed in {perf_counter() - job.started:.2f} seconds; "
                 f"detected {len(result.lesions)} suspicious regions.")
         state.analysis_toast = (job.id, f"Completed on {result.device_label}.")
     status = result if isinstance(result, JobFailure) else result.device_label
-    state.analysis_progress = job.snapshot()
-    state.analysis_status = (state.analysis_progress[-1], status)
+    state.pop("analysis_progress", None)
+    state.analysis_status = (job.snapshot()[-1], status)
 
 
 def has_page_jobs():
@@ -568,38 +656,42 @@ def toggle_detection():
         state.analysis_progress = job.snapshot()
 
 
-def show_progress(snapshot, *, paused=False, finished=False):
+def show_progress(snapshot, *, paused=False):
     percent, message, since, _ = snapshot
     if paused:
         message = f"Paused · {message}"
-    elif not finished:
+    else:
         message = f"{message} ({perf_counter() - since:.1f} s)"
     st.progress(percent, text=f"{percent}% · {message}")
 
 
 def render_operation_status():
-    upload = st.session_state.get("upload_job")
-    job = st.session_state.get("analysis_job")
+    state = st.session_state
+    upload = state.get("upload_job")
+    job = state.get("analysis_job")
+    debug_preview = is_debug_preview(state)
     if (upload is not None and upload.future.done()) or analysis_ready_to_accept(job):
         st.rerun()
     active = job is not None and not job.discarded
     paused = active and job.paused.is_set()
-    snapshot = job.snapshot() if active and not paused else st.session_state.get("analysis_progress")
+    snapshot = (state.get("analysis_progress") if paused else job.snapshot()) if active else None
+    status = state.get("analysis_status")
     with st.container(key="cta-progress", gap=None):
         if upload is not None and not upload.discarded:
             show_progress(upload.snapshot())
         if snapshot is not None:
-            show_progress(snapshot, paused=paused, finished=not active)
+            show_progress(snapshot, paused=paused)
+        elif debug_preview and upload is None and status is None:
+            st.progress(0, text="0% · Ready to run detection")
         if active:
-            st.session_state.analysis_progress_job_id = job.id
+            state.analysis_progress_job_id = job.id
 
-    status = st.session_state.get("analysis_status")
-    if not (active or status):
+    if not (active or status or debug_preview):
         return
     failure = status[1] if status and isinstance(status[1], JobFailure) else None
-    logs = snapshot[-1] if active else status[0]
+    logs = snapshot[-1] if active else status[0] if status else "Ready to run detection."
     with st.container(key="cta-analysis-status"):
-        with st.expander("Analysis log", expanded=False, key="analysis-log"):
+        with st.expander("Analysis log", expanded=debug_preview, key="analysis-log"):
             st.code(logs, language="text")
         if failure is not None and not active:
             st.error(f"Analysis failed: {failure.message}")
@@ -626,12 +718,12 @@ def update_slice_position(axis, event):
         state[f"slice_request_{axis}"] = request
 
 
-def viewer_media_url(content, slot, identifier):
+def viewer_media_url(content, slot, identifier, *, mime_type="application/octet-stream", extension="gz"):
     if content is None:
         return None
     # Register on full reruns so the session retains its media references.
     url = runtime.get_instance().media_file_mgr.add(
-        content, "application/octet-stream", f"cta-viewer-{slot}", file_name=f"{identifier}.gz",
+        content, mime_type, f"cta-viewer-{slot}", file_name=f"{identifier}.{extension}",
     )
     base = st.get_option("server.baseUrlPath").strip("/")
     return f"/{base}{url}" if base else url
@@ -663,6 +755,7 @@ def render_slice(title, axis, volume_url, mask_url):
             frame=[frame_index, image, mask], reply=reply, context=context,
             title=title, index=index, maximum=size - 1, axis=axis, shape=list(volume.data.shape),
             volume=state.volume_id, navigation=state.get("slice_navigation", 0),
+            focusRegion=title == "Axial" and state.get("volume_target") is not None,
             analysis=state.get("analysis_id"), width=width, height=height,
             volumeUrl=volume_url, maskUrl=mask_url, maskColor=list(MASK_RGB),
             hasMask=analysis is not None and not analysis.lesions.empty,
@@ -672,35 +765,45 @@ def render_slice(title, axis, volume_url, mask_url):
     )
 
 
+def apply_mask_controls():
+    state = st.session_state
+    settings = state.get("cta-mask-settings", {}).get("settings")
+    if not isinstance(settings, dict) or settings.get("volume") != state.get("volume_id"):
+        return
+    show, opacity = settings.get("show"), settings.get("opacity")
+    if isinstance(show, bool) and isinstance(opacity, (float, int)) and 0 <= opacity <= 1:
+        state.show_mask = show
+        state.mask_opacity = opacity
+    render_3d, display_roi = settings.get("render3d"), settings.get("displayRoi")
+    if isinstance(render_3d, bool) and isinstance(display_roi, bool):
+        state.render_3d = render_3d
+        state.display_roi = display_roi
+
+
 @st.fragment
 def render_mask_controls():
     state = st.session_state
-    state.setdefault("show_mask", True)
-    state.setdefault("mask_opacity", DEFAULT_MASK_OPACITY)
     with st.container(key="cta-mask-controls"):
-        visibility_control, opacity_control = st.columns([1, 2], vertical_alignment="center")
-        with visibility_control:
-            show_mask = st.toggle("Show mask", key="show_mask")
-        with opacity_control:
-            opacity = st.slider("Mask opacity", 0.0, 1.0, step=0.05, key="mask_opacity",
-                                disabled=not show_mask)
-    st.html(f"""
-      <style>
-        .stApp {{ --cta-mask-opacity: {opacity if show_mask else 0:.2f}; }}
-        /* Reserve the controls' space while the CTA viewer decodes the mask. */
-        .stApp:not(:has([data-cta-mask-rendered="{state.analysis_id}"])) .st-key-cta-mask-controls {{
-          visibility: hidden;
-        }}
-      </style>
-    """)
+        mount_mask_controls(
+            key="cta-mask-settings", on_settings_change=apply_mask_controls,
+            data=dict(volume=state.volume_id, show=state.get("show_mask", True),
+                      render3d=state.get("render_3d", True),
+                      displayRoi=state.get("display_roi", False), opacity=state.get("mask_opacity", DEFAULT_MASK_OPACITY)),
+        )
 
 
 def select_lesion(table_key):
     state = st.session_state
     analysis = state.get("analysis")
     rows = state[table_key].selection.rows
-    if analysis and rows and rows[0] < len(analysis.lesions):
-        center_slices_on_region(analysis.lesions.iloc[rows[0]], state.volume.data.shape)
+    if analysis and not rows:
+        state.pop("volume_target", None)
+    elif analysis and 0 <= rows[0] < len(analysis.lesions):
+        region = analysis.lesions.iloc[rows[0]]
+        target = lesion_focus_voxel(analysis.labels, state.volume.affine, region)
+        if target is not None:
+            set_review_slices(target)
+            state.volume_target = target
 
 
 def sync_threshold_editor():
@@ -728,6 +831,7 @@ def render_detection_settings(available_models, default_index, disabled):
     config = load_model_config(model_id=model_choice)
     st.selectbox("Device", ["auto", "gpu", "cpu"],
                  format_func=lambda device: "Auto" if device == "auto" else device.upper(),
+                 help="Auto uses CUDA when available and falls back to CPU.",
                  key="detection_device", filter_mode=None, disabled=disabled)
 
     state.setdefault("detection_threshold", float(config.threshold))
@@ -825,6 +929,64 @@ def render_sidebar(base_model_config):
             render_upload_feedback()
 
 
+def render_volume_preview(volume, analysis):
+    state = st.session_state
+    # A wider display-only window keeps contrast-enhanced structures and dense bone distinct.
+    window_low = state.window_level - state.window_width / 2
+    window_high = state.window_level + state.window_width / 2
+    intensity_range = (-180.0, max(3071.0, window_high))
+    # Map already-normalized images through their existing display window.
+    preview_window = (window_low, window_high) if -2 <= window_low < window_high <= 2 else intensity_range
+    preview_key = (*preview_window, 16)
+    if "volume_preview" not in state or state.get("volume_preview_window") != preview_key:
+        state.volume_preview_window = preview_key
+        state.pop("volume_preview_mask", None)
+        low, high = preview_window
+        try:
+            state.volume_preview = pack_volume_preview(volume, (low + high) / 2, high - low)
+        except (MemoryError, ValueError):
+            state.volume_preview = None
+    if state.volume_preview is None:
+        st.info("The 3D volume is unavailable. You can still review the CTA in the slice viewers.")
+        return
+
+    packed, shape, affine = state.volume_preview
+    has_mask = analysis is not None and not analysis.lesions.empty
+    if has_mask and "volume_preview_mask" not in state:
+        state.volume_preview_mask = None
+        try:
+            state.volume_preview_mask = pack_mask_preview(analysis.labels, shape)
+        except (MemoryError, ValueError):
+            pass
+    mask = state.get("volume_preview_mask") if has_mask else None
+    if has_mask and mask is None:
+        st.warning("The 3D mask is unavailable. You can still review the mask in the slice viewers.")
+
+    analysis_id = state.get("analysis_id")
+    target = state.get("volume_target")
+    if target is not None:
+        target = [(coordinate + .5) * size / source_size - .5
+                  for coordinate, size, source_size in zip(target, shape, volume.data.shape)]
+    mount_volume(
+        key="cta-volume-renderer",
+        data=dict(
+            libraryUrl=viewer_media_url(three_module_bytes(), "three", "three", mime_type="text/javascript",
+                                        extension="js"),
+            volumeUrl=viewer_media_url(packed, "3d-volume", state.volume_id),
+            maskUrl=viewer_media_url(mask, "3d-mask", analysis_id),
+            volume=state.volume_id, analysis=analysis_id, shape=list(shape), affine=affine.tolist(),
+            enabled=state.get("render_3d", True),
+            intensityRange=list(intensity_range),
+            maskColor=list(MASK_RGB), hasMask=has_mask,
+            navigation=state.get("slice_navigation", 0), target=target,
+        ),
+    )
+
+
+def is_debug_preview(state):
+    return DEBUG_MODE and state.get("volume") is not None and state.get("analysis") is None
+
+
 def render_cta_workspace(volume):
     state = st.session_state
     if volume is None:
@@ -839,12 +1001,25 @@ def render_cta_workspace(volume):
     analysis = state.get("analysis")
     volume_url = viewer_media_url(state.get("viewer_volume"), "volume", state.volume_id)
     mask_url = viewer_media_url(getattr(analysis, "viewer_mask", None), "mask", state.get("analysis_id"))
-    for column, (title, axis) in zip(st.columns(3), viewer_axes(volume)):
-        with column:
-            render_slice(title, axis, volume_url, mask_url)
-    if analysis is not None:
-        if not analysis.lesions.empty:
+    axes = viewer_axes(volume)
+    if DEBUG_MODE or analysis is not None:
+        axial, coronal, sagittal = axes
+        with st.container(key="cta-review-layout", gap=None):
             render_mask_controls()
+            axial_column, volume_column = st.columns(2)
+            with axial_column:
+                render_slice(*axial, volume_url, mask_url)
+            with st.container(key="cta-review-lower-row", gap=None):
+                for column, (title, axis) in zip(st.columns(2), (coronal, sagittal)):
+                    with column:
+                        render_slice(title, axis, volume_url, mask_url)
+            with volume_column:
+                render_volume_preview(volume, analysis)
+    else:
+        for column, (title, axis) in zip(st.columns(3), axes):
+            with column:
+                render_slice(title, axis, volume_url, mask_url)
+    if analysis is not None:
         with st.container(key="lesion-results"):
             st.subheader(f"Suspicious regions ({len(analysis.lesions)})")
             table_key = f"lesion-table-{state.analysis_id}"

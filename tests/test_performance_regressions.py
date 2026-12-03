@@ -2,7 +2,7 @@ import numpy as np
 from scipy import ndimage
 
 from postprocessing.components import connected_components
-from postprocessing.measurements import measure_components
+from postprocessing.measurements import lesion_focus_voxel, measure_components
 from visualization.slices import robust_window, extract_slice, slice_figure
 
 
@@ -58,6 +58,20 @@ def test_overlay_is_compact_and_keeps_visibility():
     figure = slice_figure(data, labels, 2, 5, 0, 1)
     assert figure.data[1].z.dtype == np.uint8
     np.testing.assert_array_equal(figure.data[1].z, (labels[:, :, 5] > 0).T)
+
+
+def test_lesion_focus_stays_inside_a_hollow_region():
+    labels = np.zeros((9, 9, 9), dtype=np.int32)
+    labels[2:7, 2:7, 2:7] = 1
+    labels[3:6, 3:6, 3:6] = 0
+    labels[4, 4, 4] = 2
+    affine = np.diag([0.5, 0.9, 1.4, 1])
+    shell, center = measure_components(labels, affine).itertuples()
+
+    target = lesion_focus_voxel(labels, affine, shell)
+    assert labels[target] == 1
+    assert target in {(2, 4, 4), (6, 4, 4)}
+    assert lesion_focus_voxel(labels, affine, center) == (4, 4, 4)
 
 
 def test_preprocessing_does_not_modify_readonly_float_source(synthetic_volume):

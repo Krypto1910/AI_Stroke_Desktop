@@ -9,10 +9,9 @@ mount_slice = component(
     <div class="slice-control">
       <label for="slice-position"></label>
       <div class="slice-slider">
-        <output for="slice-position" aria-hidden="true"></output>
         <input id="slice-position" type="range" min="0" step="1">
+        <output for="slice-position" aria-hidden="true"></output>
       </div>
-      <div class="slice-limits" aria-hidden="true"><span>0</span><span></span></div>
     </div>
     <div class="viewer">
       <svg class="stage" tabindex="0" preserveAspectRatio="xMidYMid meet">
@@ -34,18 +33,27 @@ mount_slice = component(
     </div>
     """,
     css="""
-    .slice-control { margin-bottom: 1rem; color: var(--st-text-color); }
-    label { display: block; font-size: .875rem; }
-    .slice-slider { position: relative; margin-top: 1.35rem; }
-    output {
-      position: absolute;
-      left: clamp(.8rem, var(--slice-position, 0%), calc(100% - .8rem));
-      bottom: 100%;
-      translate: -50% 0;
-      font-size: .875rem;
-      color: var(--st-primary-color);
-      pointer-events: none;
+    .slice-control {
+      --slice-header: #30343b;
+      --slice-progress: var(--cta-viewer-progress, #fff);
+      --slice-track: var(--cta-viewer-slider-track, rgb(255 255 255 / 34%));
+      display: grid;
+      grid-template-columns: var(--cta-viewer-slider-label-width, 4.2rem) minmax(0, 1fr);
+      align-items: center;
+      gap: .5rem;
+      height: var(--cta-slice-control-height, 2.25rem);
+      box-sizing: border-box;
+      padding-inline: .625rem;
+      background: var(--slice-header);
+      color: var(--cta-viewer-slider-ink, #fbf9f6);
+      font-size: .8125rem;
     }
+    .slice-control[data-plane="axial"] { --slice-header: light-dark(#6d242d, #c02e4f); }
+    .slice-control[data-plane="coronal"] { --slice-header: light-dark(#1f513b, #007f59); }
+    .slice-control[data-plane="sagittal"] { --slice-header: light-dark(#624a17, #976400); }
+    .slice-slider { display: grid; grid-template-columns: minmax(0, 1fr) var(--cta-viewer-slider-value-width, 3ch);
+      align-items: center; gap: .625rem; }
+    output { font-variant-numeric: tabular-nums; text-align: end; }
     input[type="range"] {
       appearance: none;
       display: block;
@@ -57,8 +65,9 @@ mount_slice = component(
     }
     input[type="range"]::-webkit-slider-runnable-track {
       height: .25rem;
-      background: linear-gradient(to right, var(--st-primary-color) var(--slice-position, 0%),
-        rgb(128 128 128 / 25%) var(--slice-position, 0%));
+      border-radius: 1rem;
+      background: linear-gradient(to right, var(--slice-progress) var(--slice-position, 0%),
+        var(--slice-track) var(--slice-position, 0%));
     }
     input[type="range"]::-webkit-slider-thumb {
       appearance: none;
@@ -66,18 +75,18 @@ mount_slice = component(
       height: .8rem;
       margin-top: -.275rem;
       border-radius: 50%;
-      background: var(--st-primary-color);
+      background: var(--slice-progress);
     }
-    input[type="range"]::-moz-range-track { height: .25rem; background: rgb(128 128 128 / 25%); }
-    input[type="range"]::-moz-range-progress { height: .25rem; background: var(--st-primary-color); }
+    input[type="range"]::-moz-range-track { height: .25rem; border-radius: 1rem; background: var(--slice-track); }
+    input[type="range"]::-moz-range-progress { height: .25rem; border-radius: 1rem; background: var(--slice-progress); }
     input[type="range"]::-moz-range-thumb {
       width: .8rem;
       height: .8rem;
       border: none;
       border-radius: 50%;
-      background: var(--st-primary-color);
+      background: var(--slice-progress);
     }
-    .slice-limits { display: flex; justify-content: space-between; font-size: .75rem; opacity: .65; }
+    input[type="range"]:focus-visible { outline: 2px solid var(--cta-viewer-slider-ink, #fff); outline-offset: 2px; }
     .viewer { position: relative; height: var(--cta-viewer-height, 420px); overflow: hidden; background: #0c1117; }
     .stage { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
     .stage:active { cursor: grabbing; }

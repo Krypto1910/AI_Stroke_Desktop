@@ -127,8 +127,12 @@ def main() -> int:
     atexit.register(server.stop)
     try:
         url = server.start()
+        if sys.platform == "win32" and not getattr(sys, "frozen", False):
+            # This Chromium switch is for local development with WebView2.
+            os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--force-high-performance-gpu")
         import webview
-        window = webview.create_window(APP_NAME, url, width=1440, height=920, min_size=(1000, 700))
+        window = webview.create_window(APP_NAME, url, width=1440, height=920, min_size=(1000, 700),
+                                       maximized=True)
         window.events.closed += server.stop
         webview.start(debug=False, private_mode=True)
         return 0

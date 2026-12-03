@@ -23,7 +23,13 @@ def select_device(preference: str = "auto") -> DeviceInfo:
         raise RuntimeError("CUDA was selected, but no compatible NVIDIA GPU was found.")
     use_cuda = cuda and preference != "cpu"
     if use_cuda:
-        name = torch.cuda.get_device_name(0)
+        try:
+            name = torch.cuda.get_device_name(0)
+            torch.zeros(1, device="cuda").item()
+        except (RuntimeError, AssertionError) as exc:
+            if requires_cuda:
+                raise RuntimeError(f"CUDA was selected, but initialization failed: {exc}") from exc
+            return DeviceInfo("cpu", "CPU (CUDA initialization failed)", False)
         return DeviceInfo("cuda", f"CUDA: {name}", True)
     return DeviceInfo("cpu", "CPU", cuda)
 

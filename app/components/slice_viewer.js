@@ -62,10 +62,10 @@ class SliceViewer {
         this.root = root;
         const shadow = root.getRootNode();
         this.host = shadow.host;
+        this.sliderControl = shadow.querySelector(".slice-control");
         this.slider = shadow.querySelector("#slice-position");
-        this.sliderLabel = shadow.querySelector(".slice-control label");
-        this.sliderValue = shadow.querySelector(".slice-control output");
-        this.sliderMax = shadow.querySelector(".slice-limits span:last-child");
+        this.sliderLabel = this.sliderControl.querySelector("label");
+        this.sliderValue = this.sliderControl.querySelector("output");
         this.volumeSource = null;
         this.maskSource = null;
         this.sequence = 0;
@@ -114,11 +114,12 @@ class SliceViewer {
 
     update(data, send) {
         this.send = send;
+        const focusChanged = data.focusRegion && this.data && data.navigation !== this.data.navigation;
         if (!this.data || data.volume !== this.data.volume || data.navigation !== this.data.navigation) {
             this.index = data.index;
             this.sliderLabel.textContent = data.title;
+            this.sliderControl.dataset.plane = data.title.toLowerCase();
             this.slider.max = data.maximum;
-            this.sliderMax.textContent = data.maximum;
             this.slider.value = data.index;
             this.updateSliderValue(data.index);
         }
@@ -134,6 +135,11 @@ class SliceViewer {
         this.updateSource("volumeSource", data.volumeUrl, size);
         this.updateSource("maskSource", data.maskUrl, Math.ceil(size / 8));
         this.schedulePaint();
+        if (focusChanged) {
+            const review = this.host.closest(".st-key-cta-review-layout");
+            const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            review?.scrollIntoView({block: "start", inline: "nearest", behavior: reduceMotion ? "instant" : "smooth"});
+        }
     }
 
     updateSource(name, url, size) {
@@ -255,6 +261,7 @@ class SliceViewer {
         this.paintedLocally = local;
         this.stage.setAttribute("aria-label", `${data.title} CTA slice ${index}`);
         this.stage.dataset.index = index;
+        if (resetView) this.host.dataset.ctaSliceVolume = data.volume;
         if (showOverlay && data.analysis) this.host.dataset.ctaMaskRendered = data.analysis;
         this.tooltip.hidden = true;
         if (resetView) {

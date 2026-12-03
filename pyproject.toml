@@ -21,7 +21,9 @@ testpaths = ["tests"]
 addopts = "-q"
 
 [tool.setuptools.package-data]
-"app.components" = ["slice_viewer.js"]
+"app.components" = [
+  "slice_viewer.js", "volume_viewer.js", "vendor/three.module.js", "vendor/LICENSE.three.txt",
+]
 
 [tool.setuptools.packages.find]
 include = ["app*", "core*", "inference*", "postprocessing*", "preprocessing*", "visualization*", "export*", "launcher*"]
