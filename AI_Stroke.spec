@@ -14,13 +14,13 @@ datas = [
     ("models/final_*.pt", "models"),
 ]
 hiddenimports = [
-    "app.components.completion_toast",
+    "app.components.analysis_log", "app.components.completion_toast", "app.components.lesion_results",
     "app.components.slice_viewer", "app.components.volume_viewer", "app.state.tasks", "app.state.analysis_worker",
     "visualization.volume_preview",
 ]
 binaries = []
 for package in (
-    "streamlit", "webview", "torch", "nnunetv2", "nibabel", "plotly",
+    "streamlit", "webview", "torch", "nnunetv2", "monai", "nibabel", "plotly",
     "dynamic_network_architectures", "batchgenerators", "SimpleITK", "safetensors", "acvl_utils",
 ):
     package_datas, package_binaries, package_hidden = collect_all(package)

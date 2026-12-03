@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from inspect import signature
 from types import SimpleNamespace
 from typing import Callable
 
@@ -42,7 +43,10 @@ class NNUNetPredictor(BasePredictor):
         checkpoint_config, state_dict = _validate_checkpoint(checkpoint, self.config.model_id)
 
         callback(0.05, f"Building {checkpoint_config['model']['display_name']} architecture")
-        network = _build_network(checkpoint_config)
+        if self.config.model_id == "swinunetr" and self.device == "cuda" and torch.cuda.get_device_capability()[0] >= 8:
+            network = _build_network(checkpoint_config, accelerated=True)
+        else:
+            network = _build_network(checkpoint_config)
         callback(0.08, "Loading model weights")
         try:
             network.load_state_dict(state_dict, strict=True)
@@ -171,27 +175,50 @@ def _validate_checkpoint(checkpoint: object, requested_model_id: str):
         raise RuntimeError(
             f"Checkpoint model {checkpoint_model_id!r} does not match {requested_model_id!r}."
         )
-    return config, checkpoint["model_state"]
+    state_dict = checkpoint["model_state"]
+    if checkpoint_model_id == "swinunetr":
+        # The training wrapper adds auxiliary heads, while inference uses the main MONAI output.
+        state_dict = {key.removeprefix("network."): value for key, value in state_dict.items()
+                      if not key.startswith("aux_dec")}
+    return config, state_dict
 
 
-def _build_network(config: dict):
+def _build_network(config: dict, *, accelerated: bool = False):
     import torch
     from dynamic_network_architectures.architectures.unet import PlainConvUNet, ResidualEncoderUNet
 
     model_config = config["model"]
     model_id = str(model_config["id"]).lower()
+    input_channels = int(config["data"].get("input_channels", 1))
+    classes = int(config["data"].get("classes", 2))
+    if model_id == "swinunetr":
+        try:
+            from monai.networks.nets import SwinUNETR
+        except ImportError as exc:
+            raise RuntimeError("SwinUNETR requires MONAI. Install the project dependencies.") from exc
+        options = {}
+        if accelerated and "use_flash_attention" in signature(SwinUNETR).parameters:
+            options["use_flash_attention"] = True
+        return SwinUNETR(in_channels=input_channels, out_channels=classes,
+                         feature_size=int(model_config["feature_size"]),
+                         depths=tuple(model_config["depths"]), num_heads=tuple(model_config["num_heads"]), **options)
+    if model_id == "segnet":
+        from inference.segnet import SegNet3D
+
+        return SegNet3D(input_channels, classes, tuple(model_config["features_per_stage"]),
+                        tuple(model_config["convs_per_stage"]))
     features = tuple(int(v) for v in model_config.get(
         "features_per_stage", (32, 64, 128, 256, 320, 320)
     ))
     n_stages = len(features)
     common = {
-        "input_channels": int(config["data"].get("input_channels", 1)),
+        "input_channels": input_channels,
         "n_stages": n_stages,
         "features_per_stage": features,
         "conv_op": torch.nn.Conv3d,
         "kernel_sizes": ((3, 3, 3),) * n_stages,
         "strides": ((1, 1, 1),) + ((2, 2, 2),) * (n_stages - 1),
-        "num_classes": int(config["data"].get("classes", 2)),
+        "num_classes": classes,
         "conv_bias": True,
         "norm_op": torch.nn.InstanceNorm3d,
         "norm_op_kwargs": {"eps": 1e-5, "affine": True},
@@ -224,6 +251,7 @@ def _preprocess(volume: NiftiVolume, config: dict):
     from nnunetv2.preprocessing.cropping.cropping import crop_to_nonzero
     from nnunetv2.preprocessing.resampling.default_resampling import (
         compute_new_shape,
+        determine_do_sep_z_and_axis,
         resample_data_or_seg_to_shape,
     )
 
@@ -236,7 +264,15 @@ def _preprocess(volume: NiftiVolume, config: dict):
     data = data.transpose((0, *(axis + 1 for axis in transpose)))
     original_spacing = tuple(float(volume.spacing[axis]) for axis in transpose)
     shape_before_cropping = tuple(int(v) for v in data.shape[1:])
-    data, _, bbox = crop_to_nonzero(data)
+    is_swin = config.get("model", {}).get("id") == "swinunetr"
+    if is_swin:
+        from acvl_utils.cropping_and_padding.bounding_boxes import get_bbox_from_mask
+
+        # Filling holes does not change the outer box. Only the cropped intensities are needed.
+        bbox = get_bbox_from_mask(data[0])
+        data = data[(slice(None), *(slice(start, stop) for start, stop in bbox))]
+    else:
+        data, _, bbox = crop_to_nonzero(data)
     # Normalize an owned cropped buffer; source CTA may be a read-only memory map.
     data = np.array(data, dtype=np.float32, copy=True)
     cropped_shape = tuple(int(v) for v in data.shape[1:])
@@ -250,16 +286,23 @@ def _preprocess(volume: NiftiVolume, config: dict):
 
     target_spacing = tuple(float(v) for v in preprocessing["spacing"])
     new_shape = compute_new_shape(cropped_shape, original_spacing, target_spacing)
-    data = resample_data_or_seg_to_shape(
-        data,
-        new_shape,
-        original_spacing,
-        target_spacing,
-        is_seg=False,
-        order=3,
-        order_z=0,
-        force_separate_z=None,
-    )
+    if is_swin and np.array_equal(new_shape, cropped_shape):
+        pass
+    elif is_swin and not determine_do_sep_z_and_axis(None, original_spacing, target_spacing)[0]:
+        from inference.cubic_resampling import resize_cta_cubic
+
+        data = resize_cta_cubic(data[0], tuple(new_shape))[None]
+    else:
+        data = resample_data_or_seg_to_shape(
+            data,
+            new_shape,
+            original_spacing,
+            target_spacing,
+            is_seg=False,
+            order=3,
+            order_z=0,
+            force_separate_z=None,
+        )
     data = np.ascontiguousarray(data, dtype=np.float32)
     return data, {
         "transpose": transpose,

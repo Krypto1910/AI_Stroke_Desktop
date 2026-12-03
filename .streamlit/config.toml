@@ -6,7 +6,7 @@ base = "light"
 
 [theme.light]
 primaryColor = "#205b48"
-backgroundColor = "#f6f4ef"
+backgroundColor = "#f2e9d8"
 blueBackgroundColor = "#edf1f2"
 blueTextColor = "#3b5158"
 greenBackgroundColor = "#e8f1eb"
@@ -17,7 +17,7 @@ redBackgroundColor = "#f6eceb"
 redTextColor = "#793e40"
 
 [theme.light.sidebar]
-backgroundColor = "#eeece6"
+backgroundColor = "#eae0cf"
 
 [theme.dark]
 primaryColor = "#f2f0ec"

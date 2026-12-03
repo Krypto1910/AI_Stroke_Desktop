@@ -36,6 +36,7 @@ def test_component_filter_and_roi_measurements_match_reference():
     for row in measured.itertuples():
         coords = np.argwhere(actual == row.lesion_id)
         np.testing.assert_allclose([row.center_i, row.center_j, row.center_k], coords.mean(0))
+        np.testing.assert_allclose(row.mean_diameter_mm, (np.ptp(coords, axis=0) * [.7, .8, 1.2]).mean())
         assert row.voxel_count == len(coords)
         assert row.mean_confidence == probability[actual == row.lesion_id].mean()
     # A tight ROI translated back to the original origin must give identical fields.
@@ -87,3 +88,24 @@ def test_preprocessing_does_not_modify_readonly_float_source(synthetic_volume):
     }}
     _preprocess(synthetic_volume, config)
     np.testing.assert_array_equal(data, before)
+
+
+def test_swin_preprocessing_matches_reference_crop_and_resampling():
+    from core.nifti_io import NiftiVolume
+    from inference.nnunet_predictor import _preprocess
+
+    data = np.zeros((23, 20, 17), dtype=np.int16)
+    data[2:20, 1:19, 3:16] = np.random.default_rng(8).integers(-200, 800, (18, 18, 13))
+    data[7:10, 8:11, 6:9] = 0
+    data.flags.writeable = False
+    config = {"preprocessing": {
+        "transpose": [1, 0, 2], "spacing": [0.6, 0.4, 0.7],
+        "clip": [0, 700], "mean": 300, "std": 120,
+    }}
+    # Cover ordinary cubic resampling and the separate-axis path for thick slices.
+    for spacing in ([0.5, 0.48, 0.5], [0.5, 0.48, 2.1]):
+        volume = NiftiVolume(data, np.diag([*spacing, 1]), None)
+        reference, geometry = _preprocess(volume, config)
+        actual, actual_geometry = _preprocess(volume, dict(config, model={"id": "swinunetr"}))
+        assert actual_geometry == geometry
+        np.testing.assert_allclose(actual, reference, atol=1e-6, rtol=2e-6)

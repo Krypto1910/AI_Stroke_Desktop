@@ -34,7 +34,6 @@ mount_slice = component(
     """,
     css="""
     .slice-control {
-      --slice-header: #30343b;
       --slice-progress: var(--cta-viewer-progress, #fff);
       --slice-track: var(--cta-viewer-slider-track, rgb(255 255 255 / 34%));
       display: grid;
@@ -44,13 +43,10 @@ mount_slice = component(
       height: var(--cta-slice-control-height, 2.25rem);
       box-sizing: border-box;
       padding-inline: .625rem;
-      background: var(--slice-header);
+      background: var(--cta-viewer-slider-background, #20553f);
       color: var(--cta-viewer-slider-ink, #fbf9f6);
       font-size: .8125rem;
     }
-    .slice-control[data-plane="axial"] { --slice-header: light-dark(#6d242d, #c02e4f); }
-    .slice-control[data-plane="coronal"] { --slice-header: light-dark(#1f513b, #007f59); }
-    .slice-control[data-plane="sagittal"] { --slice-header: light-dark(#624a17, #976400); }
     .slice-slider { display: grid; grid-template-columns: minmax(0, 1fr) var(--cta-viewer-slider-value-width, 3ch);
       align-items: center; gap: .625rem; }
     output { font-variant-numeric: tabular-nums; text-align: end; }
@@ -96,12 +92,13 @@ mount_slice = component(
     .slice-stack canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
     .mask { opacity: var(--cta-mask-opacity, .45); pointer-events: none; }
     .mask[hidden] { display: none; }
-    .toolbar { position: absolute; top: 4px; right: 4px; display: flex; opacity: 0; }
-    .viewer:hover .toolbar, .viewer:focus-within .toolbar { opacity: 1; }
-    button { border: 1px solid #8c99aa; border-radius: 2px; background: #18212d; color: #fff;
+    .toolbar { position: absolute; top: 4px; right: 4px; display: flex; opacity: 0; pointer-events: none; }
+    .viewer:hover .toolbar, .toolbar:has(button:focus-visible) { opacity: 1; pointer-events: auto; }
+    button { border: 1px solid #8c99aa; border-radius: 2px; background: transparent; color: #fff;
+      text-shadow: 0 1px 3px #000;
       cursor: pointer; font: 16px/22px sans-serif; width: 26px; padding: 0; }
-    button:hover { background: #344458; }
-    button[aria-pressed="true"] { background: #465b72; border-color: #fff; }
+    button:hover { border-color: #fff; }
+    button[aria-pressed="true"] { border-color: #fff; box-shadow: inset 0 -2px #fff; }
     button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
     .tooltip { position: absolute; pointer-events: none; padding: 4px 7px; color: #fff;
       background: #0c1117dd; font: 12px sans-serif; white-space: nowrap; }

@@ -205,10 +205,11 @@ class VolumeViewer {
         this.threshold = root.querySelector("#volume-threshold");
         this.thresholdValue = root.querySelector(".volume-density output");
         this.toolbar = root.querySelector(".toolbar");
+        this.roiToggle = root.querySelector("#display-roi");
+        this.roiToggle.checked = false;
         this.boxButton = this.toolbar.querySelector('[data-action="box"]');
         this.events = new AbortController();
         this.frame = 0;
-        this.enabled = true;
         this.maskOpacity = 0.45;
         this.viewport = new THREE.Vector2();
         this.raycaster = new THREE.Raycaster();
@@ -296,12 +297,13 @@ class VolumeViewer {
         this.resize = new ResizeObserver(() => this.requestFrame());
         this.resize.observe(this.stage);
         this.workspace = this.host.closest(".st-key-cta-workspace");
-        this.workspace?.addEventListener("cta-viewer-settings-change", () => this.readSettings(),
+        this.workspace?.addEventListener("cta-viewer-settings-change", () => this.readMaskOpacity(),
             {signal: this.events.signal});
     }
 
     installEvents() {
         const {signal} = this.events;
+        this.roiToggle.addEventListener("change", () => this.setRoiVisibility(this.roiToggle.checked), {signal});
         this.threshold.addEventListener("input", () => {
             this.updateThreshold();
             this.requestFrame();
@@ -347,19 +349,16 @@ class VolumeViewer {
 
     disableViewer(message) {
         this.threshold.disabled = true;
+        this.roiToggle.disabled = true;
         this.toolbar.querySelectorAll("button").forEach(button => { button.disabled = true; });
         this.setStatus(message);
     }
 
     reportLoading() {
-        if (this.enabled && this.ctaTexture && this.maskTexture && this.maskBounds && this.data?.analysis) {
+        if (this.ctaTexture && this.maskTexture && this.maskBounds && this.data?.analysis) {
             this.host.dataset.ctaMaskRendered = this.data.analysis;
         } else {
             delete this.host.dataset.ctaMaskRendered;
-        }
-        if (!this.enabled) {
-            this.disableViewer("3D rendering is off.");
-            return;
         }
         if (this.contextLost) {
             this.disableViewer("3D graphics context lost. You can still use the slice views.");
@@ -371,30 +370,11 @@ class VolumeViewer {
         }
         const ready = Boolean(this.ctaTexture);
         this.threshold.disabled = !ready;
+        this.roiToggle.disabled = !ready;
         this.toolbar.querySelectorAll("button").forEach(button => { button.disabled = !ready; });
         if (!ready) this.setStatus("Loading 3D CTA…");
         else if (this.maskError) this.setStatus("3D mask is unavailable. Use the slice views to inspect the mask.");
         else this.setStatus("");
-    }
-
-    readSettings() {
-        const settings = this.workspace?.dataset;
-        const current = settings?.ctaSettingsVolume === String(this.data?.volume);
-        const enabled = current ? settings.ctaRender3d !== "false" : this.data?.enabled !== false;
-        if (enabled !== this.enabled) {
-            this.enabled = enabled;
-            this.controls.enabled = enabled;
-            if (!enabled) {
-                cancelAnimationFrame(this.frame);
-                this.frame = 0;
-                this.canvas.style.visibility = "hidden";
-                this.focusMarker.hidden = true;
-            }
-            this.reportLoading();
-            this.requestFrame();
-        }
-        this.readMaskOpacity();
-        this.readRoiVisibility(current && settings.ctaDisplayRoi === "true");
     }
 
     readMaskOpacity() {
@@ -406,7 +386,7 @@ class VolumeViewer {
         }
     }
 
-    readRoiVisibility(visible) {
+    setRoiVisibility(visible) {
         if (this.roiObjects.visible === visible) return;
         if (!visible && this.radius) this.resetCrop();
         this.roiObjects.visible = visible;
@@ -479,7 +459,7 @@ class VolumeViewer {
             this.focusMarker.hidden = true;
         }
         this.material.uniforms.maskColor.value.fromArray(data.maskColor ?? [255, 35, 35]).multiplyScalar(1 / 255);
-        this.readSettings();
+        this.readMaskOpacity();
         this.reportLoading();
     }
 
@@ -524,14 +504,14 @@ class VolumeViewer {
     }
 
     requestFrame() {
-        if (this.enabled && !this.frame && !this.contextLost && !this.disposed) {
+        if (!this.frame && !this.contextLost && !this.disposed) {
             this.frame = requestAnimationFrame(() => this.render());
         }
     }
 
     render() {
         this.frame = 0;
-        if (!this.enabled || this.contextLost || this.disposed) return;
+        if (this.contextLost || this.disposed) return;
         const {clientWidth: width, clientHeight: height} = this.stage;
         if (!width || !height) return;
         const ratio = Math.min(1.25, window.devicePixelRatio, Math.sqrt(850000 / (width * height)));

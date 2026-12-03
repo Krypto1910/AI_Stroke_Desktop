@@ -26,7 +26,7 @@ completion_toast = component(
       border: 1px solid #d6d6d6;
       border-inline-start: 3px solid light-dark(#205b48, #408266);
       border-radius: .5rem;
-      background-color: #f5f3ee;
+      background-color: var(--cta-notice-surface, #f9f7f1);
       color: #000;
       box-shadow: 0 6px 18px rgb(0 0 0 / 24%);
       font-size: .9375rem;

@@ -11,6 +11,7 @@ dependencies = [
   "numpy>=1.24,<3", "scipy>=1.10,<2", "pandas>=2,<3", "nibabel>=5.2,<6",
   "scikit-image>=0.22,<1", "plotly>=5.20,<7", "streamlit>=1.67,<2", "Pillow>=10,<14",
   "pywebview>=5.3,<7", "PyYAML>=6,<7", "torch>=2.2,<3", "nnunetv2==2.8.1",
+  "monai>=1.6.1,<1.7",
 ]
 
 [project.optional-dependencies]

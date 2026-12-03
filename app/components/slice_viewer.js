@@ -114,7 +114,6 @@ class SliceViewer {
 
     update(data, send) {
         this.send = send;
-        const focusChanged = data.focusRegion && this.data && data.navigation !== this.data.navigation;
         if (!this.data || data.volume !== this.data.volume || data.navigation !== this.data.navigation) {
             this.index = data.index;
             this.sliderLabel.textContent = data.title;
@@ -135,11 +134,6 @@ class SliceViewer {
         this.updateSource("volumeSource", data.volumeUrl, size);
         this.updateSource("maskSource", data.maskUrl, Math.ceil(size / 8));
         this.schedulePaint();
-        if (focusChanged) {
-            const review = this.host.closest(".st-key-cta-review-layout");
-            const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-            review?.scrollIntoView({block: "start", inline: "nearest", behavior: reduceMotion ? "instant" : "smooth"});
-        }
     }
 
     updateSource(name, url, size) {

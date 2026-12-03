@@ -12,7 +12,7 @@ from core.coordinates import voxel_to_world
 LESION_COLUMNS = [
     "lesion_id", "center_i", "center_j", "center_k", "center_x_mm", "center_y_mm",
     "center_z_mm", "bbox_i", "bbox_j", "bbox_k", "voxel_count", "volume_mm3",
-    "equivalent_diameter_mm", "max_diameter_mm", "mean_confidence", "max_confidence",
+    "equivalent_diameter_mm", "max_diameter_mm", "mean_diameter_mm", "mean_confidence", "max_confidence",
 ]
 
 
@@ -35,6 +35,7 @@ def measure_components(labels, affine, probability=None) -> pd.DataFrame:
         volume = len(coords) * voxel_volume
         equivalent = 2.0 * ((3.0 * volume) / (4.0 * math.pi)) ** (1.0 / 3.0)
         max_diameter = _max_diameter(coords, affine)
+        mean_diameter = ((high - low) * spacing).mean()
         confidence = np.asarray(probability)[region][component] if probability is not None else None
         records.append({
             "lesion_id": lesion_id,
@@ -43,11 +44,15 @@ def measure_components(labels, affine, probability=None) -> pd.DataFrame:
             "bbox_i": f"{low[0]}:{high[0]}", "bbox_j": f"{low[1]}:{high[1]}",
             "bbox_k": f"{low[2]}:{high[2]}", "voxel_count": int(len(coords)),
             "volume_mm3": float(volume), "equivalent_diameter_mm": float(equivalent),
-            "max_diameter_mm": float(max_diameter),
+            "max_diameter_mm": float(max_diameter), "mean_diameter_mm": float(mean_diameter),
             "mean_confidence": float(confidence.mean()) if confidence is not None else np.nan,
             "max_confidence": float(confidence.max()) if confidence is not None else np.nan,
         })
     return pd.DataFrame.from_records(records, columns=LESION_COLUMNS)
+
+
+def lesion_bounds(lesion):
+    return [tuple(map(int, interval.split(":"))) for interval in (lesion.bbox_i, lesion.bbox_j, lesion.bbox_k)]
 
 
 def lesion_focus_voxel(labels, affine, lesion):
@@ -57,7 +62,7 @@ def lesion_focus_voxel(labels, affine, lesion):
     if labels[nearest] == lesion.lesion_id:
         return nearest
 
-    bounds = [tuple(map(int, part.split(":"))) for part in (lesion.bbox_i, lesion.bbox_j, lesion.bbox_k)]
+    bounds = lesion_bounds(lesion)
     region = tuple(slice(low, high + 1) for low, high in bounds)
     coords = np.argwhere(labels[region] == lesion.lesion_id)
     if not coords.size:
