@@ -1,7 +1,6 @@
 param([Parameter(Mandatory = $true)][string]$RuntimeRoot)
 
 $ErrorActionPreference = "Stop"
-$AppRoot = Split-Path -Parent $PSScriptRoot
 $DataRoot = Join-Path $env:LOCALAPPDATA "AI_Stroke"
 $LogRoot = Join-Path $DataRoot "logs"
 $PrivatePython = Join-Path $DataRoot "Python312"
@@ -123,14 +122,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Could not install the application dependencies." }
     & $VenvPython -m pip --isolated check
     if ($LASTEXITCODE -ne 0) { throw "The installed packages failed their dependency check." }
-    Push-Location $AppRoot
-    try {
-        & $VenvPython -c "import streamlit, webview, torch, monai, nibabel; from nnunetv2.inference.predict_from_raw_data import nnUNetPredictor; from core.config import load_model_config; assert not load_model_config().missing_artifacts()"
-        if ($LASTEXITCODE -ne 0) { throw "The installed application failed its startup check." }
-    }
-    finally { Pop-Location }
+    & $VenvPython -c "import streamlit, webview, torch, monai, nibabel; from nnunetv2.inference.predict_from_raw_data import nnUNetPredictor"
+    if ($LASTEXITCODE -ne 0) { throw "The installed environment failed its import check." }
     Set-Content -LiteralPath (Join-Path $RuntimeRoot "ready.txt") -Value $Flavor -Encoding ASCII
-    Write-Output "SETUP: Opening AI Stroke..."
+    Write-Output "SETUP: Dependencies are ready."
 }
 catch {
     Write-Output "Setup failed: $($_.Exception.Message)"

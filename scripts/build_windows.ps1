@@ -65,15 +65,13 @@ try {
         Copy-Item -LiteralPath (Join-Path "models" $Model.checkpoint) -Destination (Join-Path $Stage "models")
     }
     Copy-Item -LiteralPath $Icon -Destination (Join-Path $Stage "assets")
-    $RuntimeFiles = @("installer\runtime.ps1", "installer\requirements-windows.txt")
-    Copy-Item -LiteralPath $RuntimeFiles -Destination (Join-Path $Stage "installer")
     $RuntimeKey = & $Python -c "from hashlib import sha256; from pathlib import Path; print(sha256(b''.join(Path(p).read_bytes() for p in ('installer/runtime.ps1', 'installer/requirements-windows.txt'))).hexdigest()[:16])"
     if ($LASTEXITCODE -ne 0) { throw "Could not calculate the runtime identifier." }
     Set-Content -LiteralPath (Join-Path $Stage "installer\runtime-key.txt") -Value $RuntimeKey -Encoding ASCII
     & $Csc /nologo /target:winexe /platform:x64 /optimize+ "/win32icon:$Icon" "/out:$Stage\AI_Stroke.exe" installer\Launcher.cs
     if ($LASTEXITCODE -ne 0) { throw "The AI Stroke launcher failed to compile." }
     Write-Host "Installer input: $Stage"
-    & $InnoCompiler /Qp "/DStageDir=$Stage" installer\AI_Stroke.iss
+    & $InnoCompiler /Qp "/DStageDir=$Stage" "/DRuntimeKey=$RuntimeKey" installer\AI_Stroke.iss
     if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed." }
 
     Get-ChildItem -LiteralPath (Join-Path $ProjectRoot "dist\installer") -Filter "AI_Stroke_Setup_*_Online.exe" |

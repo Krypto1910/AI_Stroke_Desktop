@@ -58,7 +58,7 @@ The tests cover NIfTI `.nii` and `.nii.gz` files, validation, voxel-to-world and
 
 ## Windows build and installer
 
-Run `AI_Stroke_Setup_0.1.0_x64_Online.exe` on Windows 10 or 11 x64, then open **AI Stroke** from the Start menu. The installer contains the app and three verified checkpoints. The first launch requires internet access to provision a per-user Python environment and install Microsoft Edge WebView2 and the Visual C++ runtime where needed.
+Run `AI_Stroke_Setup_0.1.1_x64_Online.exe` on Windows 10 or 11 x64, then open **AI Stroke** from the Start menu. The installer contains the app and three verified checkpoints. The installer requires internet access to provision a per-user Python environment and install Microsoft Edge WebView2 and the Visual C++ runtime where needed. Setup installs dependencies before extracting the models so the app can open directly when installation finishes.
 
 Setup selects a PyTorch build with a CUDA runtime when the installed NVIDIA driver and GPU support it. It verifies CUDA with a GPU operation and can use the CPU build on systems without compatible CUDA. The CUDA Toolkit is unnecessary for inference. Setup logs are saved to `%LOCALAPPDATA%\AI_Stroke\logs\setup.log`. Subsequent launches reuse the installed environment. [PyTorch Windows builds](https://pytorch.org/get-started/previous-versions/) · [NVIDIA driver compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html)
 
@@ -69,7 +69,7 @@ To build the installer, put the three checkpoints listed in the manifest in `mod
 powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
 ```
 
-The build verifies checkpoint checksums, runs the tests, compiles the native launcher with the Windows .NET Framework compiler, and writes `dist/installer/AI_Stroke_Setup_0.1.0_x64_Online.exe`. Pass `-InnoCompiler` if ISCC is installed outside the default paths.
+The build verifies checkpoint checksums, runs the tests, compiles the native launcher with the Windows .NET Framework compiler, and writes `dist/installer/AI_Stroke_Setup_0.1.1_x64_Online.exe`. Pass `-InnoCompiler` if ISCC is installed outside the default paths.
 
 ## Workflow and architecture
 
