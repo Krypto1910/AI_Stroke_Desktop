@@ -17,11 +17,12 @@ The packaged artifacts were checked against the training and evaluation configur
 - Inference step size of `0.5`, Gaussian blending, test-time augmentation disabled, and a threshold of `0.5`
 - Evaluation post-processing with `7×7×7` closing and removal of components with `≤10` voxels
 
-The packaged checkpoints use this directory structure.
+The Windows installer also includes the SwinUNETR checkpoint. Each model uses the inference parameters stored in its own checkpoint.
 
 ```text
 models/
 ├── final_resencunet.pt
+├── final_swinunetr.pt
 └── final_unet.pt
 ```
 
@@ -57,18 +58,18 @@ The tests cover NIfTI `.nii` and `.nii.gz` files, validation, voxel-to-world and
 
 ## Windows build and installer
 
-Run `AI_Stroke_Setup_0.1.0_x64.exe` to install AI Stroke on Windows 10 or 11 x64. The installer includes both checkpoints and the Python runtime. After installation, open **AI Stroke** from the Start menu. The desktop window uses Microsoft Edge WebView2 Runtime.
+Run `AI_Stroke_Setup_0.1.0_x64_Online.exe` on Windows 10 or 11 x64, then open **AI Stroke** from the Start menu. The installer contains the app and three verified checkpoints. The first launch requires internet access to provision a per-user Python environment and install Microsoft Edge WebView2 and the Visual C++ runtime where needed.
 
-To build the installer, put `final_resencunet.pt` and `final_unet.pt` in `models/` and verify their checksums against the manifest. Install Inno Setup 6 and the development dependencies in a 64-bit Python environment. You can provide an icon at `assets/AI_Stroke.ico`. [Inno Setup 6 downloads](https://jrsoftware.org/inno-setup/downloads)
+Setup selects a PyTorch build with a CUDA runtime when the installed NVIDIA driver and GPU support it. It verifies CUDA with a GPU operation and can use the CPU build on systems without compatible CUDA. The CUDA Toolkit is unnecessary for inference. Setup logs are saved to `%LOCALAPPDATA%\AI_Stroke\logs\setup.log`. Subsequent launches reuse the installed environment. [PyTorch Windows builds](https://pytorch.org/get-started/previous-versions/) · [NVIDIA driver compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html)
+
+To build the installer, put the three checkpoints listed in the manifest in `models/`. Install Inno Setup 6 and the development dependencies in a 64-bit Python environment. [Inno Setup downloads](https://jrsoftware.org/inno-setup/downloads)
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
 ```
 
-The script verifies checksums, runs the tests, and creates `dist/installer/AI_Stroke_Setup_0.1.0_x64.exe`. The installer extracts the application once during installation. For a GPU build, install a CUDA-enabled PyTorch build in `.venv`. The target machine needs an NVIDIA driver compatible with the packaged PyTorch build. If you install ISCC outside the default path, pass `-InnoCompiler` with the path to `ISCC.exe`.
-
-Git tracks source code and the manifest. Checkpoints, CTA data, and installers are stored outside Git history. The CUDA installer can exceed the 2 GiB limit per release asset. [GitHub Releases storage and bandwidth quotas](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases#storage-and-bandwidth-quotas)
+The build verifies checkpoint checksums, runs the tests, compiles the native launcher with the Windows .NET Framework compiler, and writes `dist/installer/AI_Stroke_Setup_0.1.0_x64_Online.exe`. Pass `-InnoCompiler` if ISCC is installed outside the default paths.
 
 ## Workflow and architecture
 
@@ -79,7 +80,7 @@ Git tracks source code and the manifest. Checkpoints, CTA data, and installers a
 - `visualization/` handles Plotly overlays, zoom, and window level.
 - `export/` writes NIfTI masks and probability maps, CSV, JSON metadata, and HTML reports.
 - `launcher/` binds the backend to `127.0.0.1` on a dynamic port, opens PyWebView, and cleans up the backend process.
-- `installer/` and `scripts/` contain the PyInstaller and Inno Setup build tooling.
+- `installer/` and `scripts/` contain the native launcher, first-run setup, and Inno Setup build tooling.
 - `tests/` contains unit, integration, and synthetic smoke tests.
 
 ## Current limitations

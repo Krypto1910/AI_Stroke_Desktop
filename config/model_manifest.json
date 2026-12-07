@@ -15,6 +15,12 @@
       "epoch": 1000,
       "sha256": "1b431e78f0d6a32c81297e043bbf5302316bc746b5f727ed56cc8b613279f61b",
       "size_bytes": 249788299
+    },
+    "swinunetr": {
+      "checkpoint": "final_swinunetr.pt",
+      "architecture": "SwinUNETR",
+      "sha256": "044845eb005edd02687d3a0065921c8654ae54d6b314fd81b6498a40ea48da0f",
+      "size_bytes": 133396219
     }
   },
   "input_channels": 1,
