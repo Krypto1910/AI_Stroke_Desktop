@@ -18,7 +18,7 @@ mount_lesion_results = component(
           <li><strong>Medium</strong><span>3–7 mm</span></li>
           <li><strong>High</strong><span>&gt; 7 mm</span></li>
         </ul>
-        <p class="risk-note">Based on maximum diameter only. No rupture probability is estimated.</p>
+        <p class="risk-note">Based on mean diameter only. No rupture probability is estimated.</p>
       </div>
       <p class="no-results" hidden>The model detected no aneurysm candidates at the current settings.</p>
       <div class="result-list" role="group" aria-label="Aneurysm candidates" hidden></div>
@@ -26,8 +26,8 @@ mount_lesion_results = component(
         <button type="button" class="finding" aria-pressed="false">
           <span class="finding-title"><strong></strong><span aria-hidden="true">↗</span></span>
           <span class="measurements">
-            <span><small>Max diameter</small><span data-measure="max"></span></span>
             <span title="Mean of the three orthogonal spans of the segmented region"><small>Mean diameter</small><span data-measure="mean"></span></span>
+            <span><small>Max diameter</small><span data-measure="max"></span></span>
             <span><small>Volume</small><span data-measure="volume"></span></span>
           </span>
         </button>
@@ -137,7 +137,7 @@ mount_lesion_results = component(
         let selected = data.selected;
         const select = selectedId => {
             const region = regions.find(item => item.id === selectedId);
-            const [label, angle] = !region || region.max < 3 ? ["Low", -60] : region.max <= 7 ? ["Medium", 0] : ["High", 60];
+            const [label, angle] = !region || region.mean < 3 ? ["Low", -60] : region.mean <= 7 ? ["Medium", 0] : ["High", 60];
             risk.querySelector(".gauge").style.setProperty("--angle", `${angle}deg`);
             risk.querySelector(".risk-category").textContent = region ? `Aneurysm ${region.id} · ${label}` : "";
             for (const button of list.children) {

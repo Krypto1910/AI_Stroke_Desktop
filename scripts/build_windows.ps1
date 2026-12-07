@@ -40,7 +40,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Model checkpoint verification failed." }
     & $Python -m pytest
     if ($LASTEXITCODE -ne 0) { throw "Tests failed." }
-    $Icon = Join-Path $ProjectRoot "assets\AI_Stroke.ico"
+    $Icon = Join-Path $ProjectRoot "assets\AI_Stroke_Sagittal.ico"
     if (-not (Test-Path -LiteralPath $Icon -PathType Leaf)) { throw "The AI Stroke application icon is missing." }
     $Csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     if (-not (Test-Path -LiteralPath $Csc -PathType Leaf)) { throw "The Windows .NET Framework C# compiler is missing." }

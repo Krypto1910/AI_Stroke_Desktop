@@ -194,7 +194,7 @@ def main() -> int:
                     logging.exception("Application startup failed")
                     window.destroy()
 
-        icon = resource_path("assets/AI_Stroke.ico")
+        icon = resource_path("assets/AI_Stroke_Sagittal.ico")
         webview.start(open_app, debug=False, private_mode=True, icon=str(icon) if icon.is_file() else None)
         return int(startup_failed)
     except Exception:

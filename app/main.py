@@ -532,7 +532,7 @@ st.html("""
     if (document[key]) return;
     document[key] = true;
     document.addEventListener("click", event => {
-      if (event.target.matches?.('.st-key-detection_min_volume [data-testid="stNumberInputField"]')) {
+      if (event.target.matches?.(':is(.st-key-detection_min_volume, .st-key-detection_max_volume) [data-testid="stNumberInputField"]')) {
         event.target.select();
       }
     });
@@ -675,11 +675,14 @@ def submit_detection():
     volume = state.get("volume")
     if volume is None or has_page_jobs():
         return
+    min_volume = state.detection_min_volume_value if state.detection_filter else 0.0
+    max_volume = state.get("detection_max_volume_value") if state.detection_filter else None
+    if max_volume is not None and max_volume < min_volume:
+        return
     from app.state.analysis_worker import run_analysis_process
     from app.state.tasks import cached_analysis_matches
 
     config = load_model_config(model_id=state.detection_model)
-    min_volume = state.detection_min_volume_value if state.detection_filter else 0.0
     device = state.detection_device
     threshold = state.detection_threshold
     cached = state.get("analysis")
@@ -689,7 +692,7 @@ def submit_detection():
     state.pop("upload_feedback", None)
     state.analysis_job = job
     state.analysis_job_lease = AnalysisJobLease(job)
-    start_job(job, run_analysis_process, volume, config, device, threshold, min_volume, cached)
+    start_job(job, run_analysis_process, volume, config, device, threshold, min_volume, cached, max_volume)
 
 
 def toggle_detection():
@@ -904,8 +907,8 @@ def apply_threshold_editor():
     state["detection-threshold-editor"] = threshold
 
 
-def save_min_volume():
-    st.session_state.detection_min_volume_value = st.session_state.detection_min_volume
+def save_volume_limit(key):
+    st.session_state[f"{key}_value"] = st.session_state[key]
 
 
 @st.fragment
@@ -934,8 +937,15 @@ def render_detection_settings(base_model_config, disabled):
     state.setdefault("detection_min_volume_value", float(config.min_component_mm3))
     if st.toggle("Filter", key="detection_filter", disabled=disabled):
         state.setdefault("detection_min_volume", state.detection_min_volume_value)
-        st.number_input("Minimum volume (mm³)", min_value=0.0, step=1.0,
-                        key="detection_min_volume", on_change=save_min_volume, disabled=disabled)
+        state.setdefault("detection_max_volume", state.get("detection_max_volume_value"))
+        minimum = st.number_input("Minimum volume (mm³)", min_value=0.0, step=1.0,
+                                  key="detection_min_volume", on_change=save_volume_limit,
+                                  args=("detection_min_volume",), disabled=disabled)
+        maximum = st.number_input("Maximum volume (mm³)", min_value=0.0, value=None, step=1.0,
+                                  placeholder="No limit", key="detection_max_volume", on_change=save_volume_limit,
+                                  args=("detection_max_volume",), disabled=disabled)
+        if maximum is not None and maximum < minimum:
+            st.warning("Maximum volume must be at least the minimum volume.")
     if config.missing_artifacts():
         st.warning("Required model artifacts are missing. See the main panel.")
 

@@ -1,9 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
-from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 datas = [
     ("app/main.py", "app"),
+    ("assets/AI_Stroke_Sagittal.ico", "assets"),
     ("app/components/slice_viewer.js", "app/components"),
     ("app/components/volume_viewer.js", "app/components"),
     ("app/components/viewer_dialog.js", "app/components"),
@@ -38,7 +38,7 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, [], exclude_binaries=True, name="AI_Stroke", debug=False,
     bootloader_ignore_signals=False, strip=False, upx=False, console=False,
-    icon="assets/AI_Stroke.ico" if Path("assets/AI_Stroke.ico").is_file() else None,
+    icon="assets/AI_Stroke_Sagittal.ico",
     version="installer/version_info.txt",
 )
 coll = COLLECT(

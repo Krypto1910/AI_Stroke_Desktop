@@ -18,7 +18,7 @@ DiskSpanning=no
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 PrivilegesRequired=lowest
-SetupIconFile=..\assets\AI_Stroke.ico
+SetupIconFile=..\assets\AI_Stroke_Sagittal.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 WizardStyle=modern
 

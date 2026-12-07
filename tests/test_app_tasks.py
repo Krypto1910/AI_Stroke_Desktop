@@ -80,6 +80,14 @@ def test_cache_only_worker_reuses_probability_and_rejects_stale_checkpoint(
     assert result.prediction.probability is probability
     assert np.all(result.labels == 1)
 
+    job = tasks.Job("cta", reprocess_only=True)
+    filtered = analysis_worker.run_analysis_process(job, synthetic_volume, config, "cpu", 0.3, 0, result,
+                                                    max_volume=1.0)
+    assert isinstance(filtered, tasks.Analysis)
+    assert filtered.prediction.probability is probability
+    assert filtered.lesions.empty and not filtered.labels.any()
+    assert filtered.prediction.metadata["max_component_mm3"] == 1.0
+
     config.model_path.write_bytes(b"replacement checkpoint")
     assert not tasks.cached_analysis_matches(cached, "cta", config, "cpu")
     stale_job = tasks.Job("cta", reprocess_only=True)

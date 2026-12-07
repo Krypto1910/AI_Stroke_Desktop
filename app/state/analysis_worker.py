@@ -54,7 +54,7 @@ def _keep_workspace(workspace, arrays):
 
 
 def run_analysis_process(job: Job, volume: NiftiVolume, config, preference, threshold,
-                         min_volume, cached: Analysis | None) -> Analysis | JobFailure | None:
+                         min_volume, cached: Analysis | None, max_volume: float | None = None) -> Analysis | JobFailure | None:
     """Run detection outside the UI process and retain its state while paused."""
     job.report(0, "Waiting for the inference worker")
     while not job.cancelled.is_set():
@@ -64,14 +64,14 @@ def run_analysis_process(job: Job, volume: NiftiVolume, config, preference, thre
         if _analysis_slot.acquire(timeout=0.025):
             try:
                 if not job.cancelled.is_set():
-                    return _run_worker(job, volume, config, preference, threshold, min_volume, cached)
+                    return _run_worker(job, volume, config, preference, threshold, min_volume, cached, max_volume)
                 return None
             finally:
                 _analysis_slot.release()
     return None
 
 
-def _run_worker(job, volume, config, preference, threshold, min_volume, cached):
+def _run_worker(job, volume, config, preference, threshold, min_volume, cached, max_volume):
     workspace = TemporaryDirectory(prefix="ai_stroke_analysis_", dir=os.getenv("AI_STROKE_UPLOAD_DIR"),
                                    ignore_cleanup_errors=True)
     directory = Path(workspace.name)
@@ -82,7 +82,7 @@ def _run_worker(job, volume, config, preference, threshold, min_volume, cached):
         request = {
             "volume_id": job.volume_id, "input_path": input_path, "shape": volume.data.shape,
             "affine": volume.affine, "config": config, "preference": preference,
-            "threshold": threshold, "min_volume": min_volume, "cached": None,
+            "threshold": threshold, "min_volume": min_volume, "max_volume": max_volume, "cached": None,
             "reprocess_only": job.reprocess_only,
         }
         if cached is not None:
@@ -258,6 +258,7 @@ def _analyze_request(events, request, directory):
         events, request["shape"], request["affine"], load_volume, request["config"],
         request["preference"], request["threshold"], request["min_volume"], cached, cached_device,
         reprocess_only=request["reprocess_only"], wait_if_paused=events.wait_if_paused,
+        max_volume=request.get("max_volume"),
     )
     events.report(0.99, "Preparing results")
     np.save(directory / "labels.npy", analysis.labels, allow_pickle=False)

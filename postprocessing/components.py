@@ -7,7 +7,7 @@ from scipy import ndimage
 
 
 def connected_components(mask, spacing=(1.0, 1.0, 1.0), min_volume_mm3=0.0,
-                         min_voxels=1, connectivity=3):
+                         min_voxels=1, connectivity=3, *, max_volume_mm3=None):
     binary = np.asarray(mask, dtype=bool)
     structure = ndimage.generate_binary_structure(3, connectivity)
     labels, count = ndimage.label(binary, structure=structure)
@@ -20,6 +20,8 @@ def connected_components(mask, spacing=(1.0, 1.0, 1.0), min_volume_mm3=0.0,
     for start in range(0, flat.size, block_size):
         counts += np.bincount(flat[start:start + block_size], minlength=count + 1)
     keep = counts >= minimum_voxels
+    if max_volume_mm3 is not None:
+        keep &= counts * voxel_volume <= max_volume_mm3
     keep[0] = False
     mapping = np.cumsum(keep, dtype=np.int32)
     mapping[~keep] = 0
@@ -29,7 +31,7 @@ def connected_components(mask, spacing=(1.0, 1.0, 1.0), min_volume_mm3=0.0,
 
 
 def postprocess_mask(mask, spacing=(1.0, 1.0, 1.0), closing_kernel=(1, 1, 1),
-                     min_volume_mm3=0.0, min_voxels=1, connectivity=3):
+                     min_volume_mm3=0.0, min_voxels=1, connectivity=3, *, max_volume_mm3=None):
     """Apply evaluation-time 3D closing, then filter connected components."""
     kernel = tuple(int(value) for value in closing_kernel)
     if len(kernel) != 3 or any(value < 1 for value in kernel):
@@ -47,7 +49,7 @@ def postprocess_mask(mask, spacing=(1.0, 1.0, 1.0), closing_kernel=(1, 1, 1),
             binary = _close(binary, kernel)
     return connected_components(
         binary, spacing, min_volume_mm3=min_volume_mm3, min_voxels=min_voxels,
-        connectivity=connectivity,
+        connectivity=connectivity, max_volume_mm3=max_volume_mm3,
     )
 
 

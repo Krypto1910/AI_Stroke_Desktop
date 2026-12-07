@@ -121,14 +121,14 @@ def cached_analysis_matches(cached: Analysis | None, volume_id: str, config: Mod
 
 def analyze(job: Job, volume: NiftiVolume, config: ModelConfig, preference: str,
             threshold: float, min_volume: float,
-            cached: tuple[tuple, PredictionResult] | None) -> Analysis:
+            cached: tuple[tuple, PredictionResult] | None, *, max_volume: float | None = None) -> Analysis:
     return analyze_source(job, volume.data.shape, volume.affine, lambda: volume, config,
-                          preference, threshold, min_volume, cached)
+                          preference, threshold, min_volume, cached, max_volume=max_volume)
 
 
 def analyze_source(job, shape, affine, load_volume, config, preference, threshold,
                    min_volume, cached, cached_device: DeviceInfo | None = None,
-                   *, reprocess_only: bool = False, wait_if_paused=None) -> Analysis:
+                   *, reprocess_only: bool = False, wait_if_paused=None, max_volume: float | None = None) -> Analysis:
     job.report(0, "Selecting device")
     version = _checkpoint_version(config.model_path)
     prefix = (job.volume_id, version, config.model_id, preference)
@@ -164,13 +164,14 @@ def analyze_source(job, shape, affine, load_volume, config, preference, threshol
     raw_mask = probability >= threshold if probability is not None else prediction.mask > 0
     labels, _ = postprocess_mask(
         raw_mask, spacing_from_affine(affine), closing_kernel=config.closing_kernel,
-        min_volume_mm3=min_volume, min_voxels=config.min_component_voxels,
+        min_volume_mm3=min_volume, min_voxels=config.min_component_voxels, max_volume_mm3=max_volume,
     )
     del raw_mask
     job.report(0.98, "Measuring suspicious regions")
     lesions = measure_components(labels, affine, probability)
     metadata = dict(
         prediction.metadata, threshold=float(threshold), min_component_mm3=float(min_volume),
+        max_component_mm3=max_volume,
         min_component_voxels=config.min_component_voxels, closing_kernel=list(config.closing_kernel),
     )
     return Analysis(PredictionResult(prediction.mask, prediction.affine, probability, metadata),

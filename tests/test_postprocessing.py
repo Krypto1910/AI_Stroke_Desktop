@@ -17,6 +17,21 @@ def test_components_filter_and_physical_volume(synthetic_volume):
     assert np.isclose(table.iloc[0].volume_mm3, 8 * 0.5 * 0.6)
 
 
+def test_volume_filter_includes_both_bounds_and_relabels_components():
+    mask = np.zeros((8, 8, 8), dtype=bool)
+    mask[0, 0, :1] = True
+    mask[2, 0, :2] = True
+    mask[4, 0, :3] = True
+    mask[6, 0, :4] = True
+
+    labels, count = postprocess_mask(mask, spacing=(0.5, 0.5, 2.0),
+                                    min_volume_mm3=1.0, max_volume_mm3=1.5)
+
+    assert count == 2
+    np.testing.assert_array_equal(np.bincount(labels.ravel())[1:], [2, 3])
+    np.testing.assert_array_equal(labels[:, 0, 0], [0, 0, 1, 0, 2, 0, 0, 0])
+
+
 def test_resampling_uses_affines_and_matches_geometry(synthetic_volume):
     source = np.zeros((8, 9, 10), dtype=np.uint8)
     source[2:4, 3:5, 4:6] = 1
