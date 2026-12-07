@@ -4,7 +4,7 @@ let OrbitControls;
 const roiColor = 0xffffff;
 const maxSamples = 768;
 const defaultThreshold = 140;
-const defaultViewportFill = 1.2;
+const defaultViewportFill = 1;
 const transferSize = 3072;
 // CT-AAA RGB and scalar opacity from 3D Slicer's VolumeRendering/Resources/presets.xml.
 const ctAaa = [
@@ -198,6 +198,7 @@ function volumeTransform(data) {
 class VolumeViewer {
     constructor(root) {
         this.root = root;
+        this.viewerDialog = new ViewerDialog(root);
         this.host = root.getRootNode().host ?? root;
         this.stage = root.querySelector(".volume-stage");
         this.status = root.querySelector(".volume-status");
@@ -207,7 +208,6 @@ class VolumeViewer {
         this.toolbar = root.querySelector(".toolbar");
         this.roiToggle = root.querySelector("#display-roi");
         this.roiToggle.checked = false;
-        this.boxButton = this.toolbar.querySelector('[data-action="box"]');
         this.events = new AbortController();
         this.frame = 0;
         this.maskOpacity = 0.45;
@@ -285,14 +285,6 @@ class VolumeViewer {
         });
         this.scene.add(this.roiObjects);
 
-        this.selection = document.createElement("div");
-        this.selection.hidden = true;
-        this.selection.setAttribute("aria-hidden", "true");
-        Object.assign(this.selection.style, {
-            position: "absolute", pointerEvents: "none", border: "1px solid #eef3fa",
-            background: "#eef3fa26", boxSizing: "border-box",
-        });
-        this.stage.append(this.selection);
         this.installEvents();
         this.resize = new ResizeObserver(() => this.requestFrame());
         this.resize.observe(this.stage);
@@ -310,23 +302,22 @@ class VolumeViewer {
         }, {signal});
         this.toolbar.addEventListener("click", event => {
             switch (event.target.closest("[data-action]")?.dataset.action) {
-                case "box": this.toggleBox(); break;
                 case "in": this.zoom(0.8); break;
                 case "out": this.zoom(1.25); break;
                 case "reset": this.resetView(); break;
+                case "expand": this.viewerDialog.toggle("Enlarged Volume viewer"); break;
             }
         }, {signal});
         this.canvas.addEventListener("pointerdown", event => this.startDrag(event), {signal, capture: true});
         this.canvas.addEventListener("pointermove", event => this.moveDrag(event), {signal});
-        this.canvas.addEventListener("pointerup", event => this.endDrag(event, true), {signal});
-        this.canvas.addEventListener("pointercancel", event => this.endDrag(event, false), {signal});
-        this.canvas.addEventListener("lostpointercapture", event => this.endDrag(event, false), {signal});
+        this.canvas.addEventListener("pointerup", event => this.endDrag(event), {signal});
+        this.canvas.addEventListener("pointercancel", event => this.endDrag(event), {signal});
+        this.canvas.addEventListener("lostpointercapture", event => this.endDrag(event), {signal});
         this.canvas.addEventListener("dblclick", () => this.resetView(), {signal});
         this.canvas.addEventListener("keydown", event => {
             if (event.key === "Home") this.resetView();
             else if (event.key === "+" || event.key === "=") this.zoom(0.8);
             else if (event.key === "-") this.zoom(1.25);
-            else if (event.key === "Escape" && this.box) this.toggleBox();
             else return;
             event.preventDefault();
         }, {signal});
@@ -388,7 +379,6 @@ class VolumeViewer {
 
     setRoiVisibility(visible) {
         if (this.roiObjects.visible === visible) return;
-        if (!visible && this.radius) this.resetCrop();
         this.roiObjects.visible = visible;
         this.requestFrame();
     }
@@ -544,6 +534,10 @@ class VolumeViewer {
 
     resetView() {
         if (!this.radius) return;
+        // Finish any orbit inertia before restoring the starting camera.
+        this.controls.enableDamping = false;
+        this.controls.update();
+        this.controls.enableDamping = true;
         const distance = this.frontFitDistance;
         this.controls.target.set(0, 0, 0);
         // NIfTI world coordinates place anterior at +Y and superior at +Z.
@@ -594,12 +588,6 @@ class VolumeViewer {
         }
     }
 
-    toggleBox() {
-        this.box = !this.box;
-        this.boxButton.setAttribute("aria-pressed", String(this.box));
-        this.canvas.style.cursor = this.box ? "crosshair" : "";
-    }
-
     screenPoint(event) {
         const bounds = this.canvas.getBoundingClientRect();
         return new THREE.Vector2(
@@ -627,18 +615,16 @@ class VolumeViewer {
             this.controls.update();
             this.controls.enableDamping = true;
         } else {
-            const ray = this.pointerRay(point);
-            const hit = this.roiObjects.visible && this.raycaster.intersectObjects(this.handles, false)[0];
-            if (hit) {
-                const normal = this.camera.getWorldDirection(new THREE.Vector3());
-                drag.mode = "roi";
-                drag.corner = hit.object.userData.corner;
-                drag.bounds = [this.cropMin.clone(), this.cropMax.clone()];
-                drag.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, hit.point);
-                drag.origin = hit.point.clone().applyMatrix4(this.inverse);
-            } else if (this.box) {
-                drag.mode = "box";
-            } else return;
+            if (!this.roiObjects.visible) return;
+            this.pointerRay(point);
+            const hit = this.raycaster.intersectObjects(this.handles, false)[0];
+            if (!hit) return;
+            const normal = this.camera.getWorldDirection(new THREE.Vector3());
+            drag.mode = "roi";
+            drag.corner = hit.object.userData.corner;
+            drag.bounds = [this.cropMin.clone(), this.cropMax.clone()];
+            drag.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, hit.point);
+            drag.origin = hit.point.clone().applyMatrix4(this.inverse);
         }
         this.drag = drag;
         event.preventDefault();
@@ -667,13 +653,7 @@ class VolumeViewer {
         const point = drag?.pending;
         if (!point) return;
         drag.pending = null;
-        if (drag.mode === "box") {
-            this.selection.hidden = false;
-            Object.assign(this.selection.style, {
-                left: `${Math.min(point.x, drag.point.x)}px`, top: `${Math.min(point.y, drag.point.y)}px`,
-                width: `${Math.abs(point.x - drag.point.x)}px`, height: `${Math.abs(point.y - drag.point.y)}px`,
-            });
-        } else if (drag.mode === "roi") {
+        if (drag.mode === "roi") {
             this.moveCropCorner(drag, point);
         } else if (drag.mode === "pan") {
             this.panVolume(point.clone().sub(drag.previous));
@@ -726,33 +706,20 @@ class VolumeViewer {
         drag.previous = point;
     }
 
-    endDrag(event, commit) {
+    endDrag(event) {
         const drag = this.drag;
         if (drag?.id !== event.pointerId) return;
         this.applyDrag();
         this.drag = null;
         this.controls.enabled = true;
-        this.selection.hidden = true;
         if (this.canvas.hasPointerCapture(event.pointerId)) this.canvas.releasePointerCapture(event.pointerId);
-        if (commit && drag.mode === "box") {
-            const end = this.screenPoint(event);
-            const width = Math.abs(end.x - drag.point.x);
-            const height = Math.abs(end.y - drag.point.y);
-            if (width > 5 && height > 5) {
-                const normal = this.camera.getWorldDirection(new THREE.Vector3());
-                const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, this.controls.target);
-                const ray = this.pointerRay(end.add(drag.point).multiplyScalar(0.5));
-                const center = ray.intersectPlane(plane, new THREE.Vector3());
-                if (center) this.centerOn(center);
-                this.zoom(Math.max(width / this.canvas.clientWidth, height / this.canvas.clientHeight));
-            }
-        }
         this.requestFrame();
     }
 
     dispose() {
         if (this.disposed) return;
         this.disposed = true;
+        this.viewerDialog.dispose();
         delete this.host.dataset.ctaMaskRendered;
         this.events.abort();
         this.ctaRequest?.abort();
@@ -774,7 +741,6 @@ class VolumeViewer {
         this.renderer.dispose();
         this.renderer.forceContextLoss();
         this.canvas.remove();
-        this.selection.remove();
     }
 }
 

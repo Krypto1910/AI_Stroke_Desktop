@@ -2,8 +2,8 @@
   "schema_version": 2,
   "dataset": "Dataset101_LargeIA",
   "models": {
-    "nnunet": {
-      "checkpoint": "final_nnunet.pt",
+    "resencunet": {
+      "checkpoint": "final_resencunet.pt",
       "architecture": "ResidualEncoderUNet",
       "epoch": 1000,
       "sha256": "abb64e1f1a455c675b2435643ed5856a32be3a08904d42fb24776069d07117dd",

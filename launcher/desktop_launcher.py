@@ -8,11 +8,38 @@ import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Event
 import time
 import urllib.request
 
 
 APP_NAME = "AI Stroke"
+MAIN_VIEW_READY = """(() => {
+  if (location.hostname !== '127.0.0.1') return false;
+  return new Promise(resolve => {
+    const check = () => {
+      const app = document.querySelector('[data-testid="stApp"]');
+      const state = app?.dataset.testScriptState;
+      if (state !== 'notRunning' && state !== 'compilationError') return;
+      const notice = app.querySelector('#cta-information-title');
+      const controls = app.querySelector('[data-testid="stFileUploader"]');
+      const runButton = app.querySelector('.st-key-detection-action button');
+      const error = app.querySelector('[data-testid="stException"], [data-testid="stAlertContentError"]');
+      if (!(notice?.getClientRects().length && controls && runButton) && !error?.getClientRects().length) return;
+      observer.disconnect();
+      // Release the initial theme override so the theme menu can save changes.
+      const url = new URL(location.href);
+      url.searchParams.delete('embed_options');
+      history.replaceState(history.state, '', url);
+      document.fonts.ready.then(() => resolve(true));
+    };
+    const observer = new MutationObserver(check);
+    observer.observe(document.body, {
+      childList: true, subtree: true, attributes: true, attributeFilter: ['data-test-script-state']
+    });
+    check();
+  });
+})()"""
 
 
 def resource_path(relative: str) -> Path:
@@ -40,10 +67,11 @@ def wait_for_server(url: str, process: subprocess.Popen, timeout: float = 45.0) 
             raise RuntimeError(f"Streamlit stopped with exit code {return_code}.")
         try:
             with urllib.request.urlopen(url, timeout=0.5) as response:
-                if response.status < 500:
+                if response.status == 200:
                     return
-        except Exception:
-            time.sleep(0.15)
+        except OSError:
+            pass
+        time.sleep(0.05)
     raise TimeoutError("Streamlit did not become ready before the timeout.")
 
 
@@ -58,7 +86,11 @@ class StreamlitServer:
     def url(self) -> str:
         return f"http://127.0.0.1:{self.port}"
 
-    def start(self) -> str:
+    @property
+    def health_url(self) -> str:
+        return f"{self.url}/_stcore/health"
+
+    def start(self, *, wait: bool = True) -> str:
         if self.process and self.process.poll() is None:
             return self.url
         log_file = user_log_path()
@@ -82,7 +114,8 @@ class StreamlitServer:
             command, stdout=self.log_handle, stderr=subprocess.STDOUT,
             cwd=str(resource_path(".")), creationflags=creationflags, env=child_env,
         )
-        wait_for_server(self.url, self.process)
+        if wait:
+            wait_for_server(self.health_url, self.process)
         return self.url
 
     def stop(self) -> None:
@@ -126,16 +159,43 @@ def main() -> int:
     server = StreamlitServer()
     atexit.register(server.stop)
     try:
-        url = server.start()
+        url = server.start(wait=False)
+        process = server.process
         if sys.platform == "win32" and not getattr(sys, "frozen", False):
             # This Chromium switch is for local development with WebView2.
             os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--force-high-performance-gpu")
         import webview
-        window = webview.create_window(APP_NAME, url, width=1440, height=920, min_size=(1000, 700),
-                                       maximized=True)
+        window = webview.create_window(
+            APP_NAME, width=1440, height=920, min_size=(1000, 700),
+            maximized=True, hidden=True, background_color="#f2e9d8",
+        )
         window.events.closed += server.stop
-        webview.start(debug=False, private_mode=True)
-        return 0
+        ready = Event()
+        startup_failed = False
+
+        def watch_main_view() -> None:
+            if not ready.is_set():
+                window.evaluate_js(MAIN_VIEW_READY, lambda loaded: ready.set() if loaded is True else None)
+
+        window.events.loaded += watch_main_view
+
+        def open_app() -> None:
+            nonlocal startup_failed
+            try:
+                wait_for_server(server.health_url, process)
+                # Pick Light before Streamlit starts so the first page does not reload on a dark system.
+                window.load_url(f"{url}?embed_options=light_theme&embed_options=hide_loading_screen")
+                if not ready.wait(30):
+                    raise TimeoutError("The AI Stroke interface did not finish loading.")
+                window.show()
+            except Exception:
+                if not window.events.closed.is_set():
+                    startup_failed = True
+                    logging.exception("Application startup failed")
+                    window.destroy()
+
+        webview.start(open_app, debug=False, private_mode=True)
+        return int(startup_failed)
     except Exception:
         logging.exception("Application startup failed")
         return 1

@@ -6,6 +6,7 @@ datas = [
     ("app/main.py", "app"),
     ("app/components/slice_viewer.js", "app/components"),
     ("app/components/volume_viewer.js", "app/components"),
+    ("app/components/viewer_dialog.js", "app/components"),
     ("app/components/vendor/three.module.js", "app/components/vendor"),
     ("app/components/vendor/LICENSE.three.txt", "app/components/vendor"),
     ("config/model.yaml", "config"),
@@ -15,7 +16,7 @@ datas = [
 ]
 hiddenimports = [
     "app.components.analysis_log", "app.components.completion_toast", "app.components.lesion_results",
-    "app.components.slice_viewer", "app.components.volume_viewer", "app.state.tasks", "app.state.analysis_worker",
+    "app.components.slice_viewer", "app.components.volume_viewer", "app.state.jobs", "app.state.tasks", "app.state.analysis_worker",
     "visualization.volume_preview",
 ]
 binaries = []

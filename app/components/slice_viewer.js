@@ -60,6 +60,7 @@ function releaseSource(source) {
 class SliceViewer {
     constructor(root) {
         this.root = root;
+        this.viewerDialog = new ViewerDialog(root);
         const shadow = root.getRootNode();
         this.host = shadow.host;
         this.sliderControl = shadow.querySelector(".slice-control");
@@ -86,13 +87,11 @@ class SliceViewer {
         this.cta = root.querySelector(".cta");
         this.mask = root.querySelector(".mask");
         this.tooltip = root.querySelector(".tooltip");
-        this.selection = root.querySelector(".selection");
-        this.boxButton = root.querySelector('[data-action="box"]');
         this.pixels = this.cta.getContext("2d", {willReadFrequently: true});
         this.maskPixels = this.mask.getContext("2d");
         this.stage.addEventListener("pointerdown", event => this.startDrag(event));
         this.stage.addEventListener("pointermove", event => this.movePointer(event));
-        this.stage.addEventListener("pointerup", event => this.endDrag(event));
+        this.stage.addEventListener("pointerup", () => this.cancelDrag());
         this.stage.addEventListener("pointercancel", () => this.cancelDrag());
         this.stage.addEventListener("pointerleave", () => { this.tooltip.hidden = true; });
         this.stage.addEventListener("dblclick", () => this.reset());
@@ -103,11 +102,13 @@ class SliceViewer {
         }, {passive: false});
         this.stage.addEventListener("keydown", event => this.keyDown(event));
         root.querySelector(".toolbar").addEventListener("click", event => {
-            switch (event.target.dataset.action) {
+            switch (event.target.closest("[data-action]")?.dataset.action) {
                 case "reset": this.reset(); break;
                 case "in": this.zoom(.8); break;
                 case "out": this.zoom(1.25); break;
-                case "box": this.toggleBox(); break;
+                case "expand":
+                    if (this.hasImage) this.viewerDialog.toggle(`Enlarged ${this.data.title} viewer`);
+                    break;
             }
         });
     }
@@ -265,6 +266,7 @@ class SliceViewer {
     }
 
     dispose() {
+        this.viewerDialog.dispose();
         cancelAnimationFrame(this.animation);
         releaseSource(this.volumeSource);
         releaseSource(this.maskSource);
@@ -309,38 +311,20 @@ class SliceViewer {
         event.preventDefault();
     }
 
-    toggleBox() {
-        this.cancelDrag();
-        this.box = this.stage.classList.toggle("box");
-        this.boxButton.setAttribute("aria-pressed", String(this.box));
-    }
-
     startDrag(event) {
         if (!this.view || event.button !== 0) return;
         const matrix = this.stage.getScreenCTM().inverse();
-        this.drag = {id: event.pointerId, matrix, start: this.point(event, matrix),
-            view: this.view, clientX: event.clientX, clientY: event.clientY};
+        this.drag = {id: event.pointerId, matrix, start: this.point(event, matrix), view: this.view};
         this.stage.setPointerCapture(event.pointerId);
         this.tooltip.hidden = true;
     }
 
     movePointer(event) {
         if (!this.hasImage) return;
-        const bounds = this.stage.getBoundingClientRect();
         if (this.drag) {
-            const {matrix, start, view, clientX, clientY} = this.drag;
+            const {matrix, start, view} = this.drag;
             const p = this.point(event, matrix);
-            if (this.box) {
-                Object.assign(this.selection.style, {
-                    left: Math.min(clientX, event.clientX) - bounds.left + "px",
-                    top: Math.min(clientY, event.clientY) - bounds.top + "px",
-                    width: Math.abs(clientX - event.clientX) + "px",
-                    height: Math.abs(clientY - event.clientY) + "px",
-                });
-                this.selection.hidden = false;
-            } else {
-                this.setView(view.x + start.x - p.x, view.y + start.y - p.y, view.width, view.height);
-            }
+            this.setView(view.x + start.x - p.x, view.y + start.y - p.y, view.width, view.height);
             return;
         }
         const p = this.point(event);
@@ -348,6 +332,7 @@ class SliceViewer {
         const row = Math.floor(p.y);
         this.tooltip.hidden = x < 0 || row < 0 || x >= this.width || row >= this.height;
         if (!this.tooltip.hidden) {
+            const bounds = this.stage.getBoundingClientRect();
             const value = this.pixels.getImageData(x, row, 1, 1).data[0] / 255;
             this.tooltip.textContent = `x: ${x}  y: ${this.height - 1 - row}  z: ${value.toFixed(3)}`;
             this.tooltip.style.left = Math.max(0, Math.min(bounds.width - 140, event.clientX - bounds.left + 12)) + "px";
@@ -355,22 +340,9 @@ class SliceViewer {
         }
     }
 
-    endDrag(event) {
-        if (this.drag && this.box) {
-            const {start, matrix, clientX, clientY} = this.drag;
-            if (Math.abs(event.clientX - clientX) > 5 && Math.abs(event.clientY - clientY) > 5) {
-                const p = this.point(event, matrix);
-                this.setView(Math.min(p.x, start.x), Math.min(p.y, start.y),
-                    Math.abs(p.x - start.x), Math.abs(p.y - start.y));
-            }
-        }
-        this.cancelDrag();
-    }
-
     cancelDrag() {
         const id = this.drag?.id;
         this.drag = null;
-        this.selection.hidden = true;
         if (id !== undefined && this.stage.hasPointerCapture(id)) this.stage.releasePointerCapture(id);
     }
 }

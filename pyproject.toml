@@ -23,7 +23,7 @@ addopts = "-q"
 
 [tool.setuptools.package-data]
 "app.components" = [
-  "slice_viewer.js", "volume_viewer.js", "vendor/three.module.js", "vendor/LICENSE.three.txt",
+  "slice_viewer.js", "volume_viewer.js", "viewer_dialog.js", "vendor/three.module.js", "vendor/LICENSE.three.txt",
 ]
 
 [tool.setuptools.packages.find]

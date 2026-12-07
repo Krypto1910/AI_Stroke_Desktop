@@ -18,6 +18,7 @@ data/
 *.npz
 *.pth
 *.pt
+!models/final_resencunet.pt
 *.safetensors
 *.dcm
 exports/

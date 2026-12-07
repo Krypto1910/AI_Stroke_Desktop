@@ -6,6 +6,10 @@ import os
 import yaml
 
 
+RESENC_UNET_MODEL_ID = "resencunet"
+RESENC_UNET_MODEL_IDS = frozenset({RESENC_UNET_MODEL_ID, "nnunet", "resenc_unet"})
+
+
 DISCLAIMER = (
     "Results only support the detection of suspicious intracranial aneurysm regions "
     "and do not replace a physician's diagnosis."
@@ -47,7 +51,9 @@ def load_model_config(path: str | Path | None = None, model_id: str | None = Non
     models_dir = Path(os.getenv("AI_STROKE_MODELS_DIR", data.get("models_dir", "../models")))
     if not models_dir.is_absolute():
         models_dir = (base / models_dir).resolve()
-    selected_model = str(model_id or data.get("default_model", "nnunet")).strip().lower()
+    selected_model = str(model_id or data.get("default_model", RESENC_UNET_MODEL_ID)).strip().lower()
+    if selected_model in RESENC_UNET_MODEL_IDS:
+        selected_model = RESENC_UNET_MODEL_ID
     if not selected_model or any(char not in "abcdefghijklmnopqrstuvwxyz0123456789_-" for char in selected_model):
         raise ValueError(f"Invalid model_id: {selected_model!r}")
     folds = tuple(

@@ -13,7 +13,7 @@ The packaged artifacts were checked against the training and evaluation configur
 - Two 3D architectures, `ResidualEncoderUNet` and `PlainConvUNet`, with a patch size of `128×128×128`
 - Target spacing of `[0.462890625, 0.4000244140625, 0.462890625]`
 - `CTNormalization` with clipping to `[59, 641]`, a mean of `261.7395935`, and a standard deviation of `116.8175049`
-- `final_nnunet.pt` and `final_unet.pt`, both at epoch 1000
+- `final_resencunet.pt` and `final_unet.pt`, both at epoch 1000
 - Inference step size of `0.5`, Gaussian blending, test-time augmentation disabled, and a threshold of `0.5`
 - Evaluation post-processing with `7×7×7` closing and removal of components with `≤10` voxels
 
@@ -21,7 +21,7 @@ The packaged checkpoints use this directory structure.
 
 ```text
 models/
-├── final_nnunet.pt
+├── final_resencunet.pt
 └── final_unet.pt
 ```
 
@@ -59,7 +59,7 @@ The tests cover NIfTI `.nii` and `.nii.gz` files, validation, voxel-to-world and
 
 Run `AI_Stroke_Setup_0.1.0_x64.exe` to install AI Stroke on Windows 10 or 11 x64. The installer includes both checkpoints and the Python runtime. After installation, open **AI Stroke** from the Start menu. The desktop window uses Microsoft Edge WebView2 Runtime.
 
-To build the installer, put `final_nnunet.pt` and `final_unet.pt` in `models/` and verify their checksums against the manifest. Install Inno Setup 6 and the development dependencies in a 64-bit Python environment. You can provide an icon at `assets/AI_Stroke.ico`. [Inno Setup 6 downloads](https://jrsoftware.org/inno-setup/downloads)
+To build the installer, put `final_resencunet.pt` and `final_unet.pt` in `models/` and verify their checksums against the manifest. Install Inno Setup 6 and the development dependencies in a 64-bit Python environment. You can provide an icon at `assets/AI_Stroke.ico`. [Inno Setup 6 downloads](https://jrsoftware.org/inno-setup/downloads)
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"

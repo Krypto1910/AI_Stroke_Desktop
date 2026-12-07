@@ -6,21 +6,12 @@ from time import perf_counter
 import streamlit as st
 from streamlit import runtime
 
-from app.components.analysis_log import mount_analysis_log
-from app.components.completion_toast import completion_toast
-from app.components.lesion_results import mount_lesion_results
-from app.components.slice_viewer import mount_slice
-from app.components.volume_viewer import mount_mask_controls, mount_volume, three_module_bytes
-from app.state.analysis_worker import run_analysis_process
-from app.state.tasks import AnalysisJobLease, Job, JobFailure, cached_analysis_matches, prepare_upload, start_job
-from core.config import load_model_config
-from postprocessing.measurements import lesion_bounds, lesion_focus_voxel
-from visualization.slices import MASK_RGB, slice_rasters
-from visualization.volume_preview import pack_mask_preview, pack_volume_preview
+from app.state.jobs import AnalysisJobLease, Job, JobFailure, start_job
+from core.config import RESENC_UNET_MODEL_ID, load_model_config
 
 DEFAULT_MASK_OPACITY = 0.5
 DEBUG_MODE = getenv("AI_STROKE_VIEW_MODE", "preview").strip().lower() == "debug"
-MODEL_LABELS = {"nnunet": "nnUnet", "unet": "Unet", "segnet": "SegNet", "swinunetr": "SwinUNETR"}
+MODEL_LABELS = {RESENC_UNET_MODEL_ID: "ResEnc U-Net", "unet": "U-Net", "swinunetr": "SwinUNETR"}
 UPLOAD_FEEDBACK_DURATION = 5
 UPLOAD_FEEDBACK_MESSAGES = {"info": "This CTA is already loaded.", "success": "CTA is valid."}
 
@@ -42,7 +33,7 @@ st.html("""
     --cta-viewer-slider-ink: #fbf9f6;
     --cta-viewer-slider-track: rgb(255 255 255 / 34%);
     --cta-viewer-slider-background: light-dark(#20553f, #256149);
-    --cta-panel-surface: #fff;
+    --cta-panel-surface: #f8f5ed;
     --cta-panel-ink: #242a28;
     --cta-panel-muted: #555f5c;
     --cta-panel-accent: #205b48;
@@ -684,6 +675,9 @@ def submit_detection():
     volume = state.get("volume")
     if volume is None or has_page_jobs():
         return
+    from app.state.analysis_worker import run_analysis_process
+    from app.state.tasks import cached_analysis_matches
+
     config = load_model_config(model_id=state.detection_model)
     min_volume = state.detection_min_volume_value if state.detection_filter else 0.0
     device = state.detection_device
@@ -747,6 +741,8 @@ def render_operation_status():
     failure = status[1] if status and isinstance(status[1], JobFailure) else None
     if not (active or failure or (debug_preview and status is None)):
         return
+    from app.components.analysis_log import mount_analysis_log
+
     logs = snapshot[-1] if active else status[0] if status else "Ready to run detection."
     with st.container(key="cta-analysis-status"):
         mount_analysis_log(key="analysis-log", data=dict(text=logs, active=active, expanded=debug_preview))
@@ -788,6 +784,9 @@ def viewer_media_url(content, slot, identifier, *, mime_type="application/octet-
 
 @st.fragment
 def render_slice(title, axis, volume_url, mask_url):
+    from app.components.slice_viewer import mount_slice
+    from visualization.slices import MASK_RGB, slice_rasters
+
     state = st.session_state
     volume = state.volume
     key = f"slice_{axis}"
@@ -834,6 +833,8 @@ def apply_mask_controls():
 
 @st.fragment
 def render_mask_controls():
+    from app.components.volume_viewer import mount_mask_controls
+
     state = st.session_state
     with st.container(key="cta-mask-controls"):
         mount_mask_controls(
@@ -856,6 +857,8 @@ def select_lesion():
     matches = analysis.lesions.loc[analysis.lesions["lesion_id"] == selection.get("id")]
     if matches.empty:
         return
+    from postprocessing.measurements import lesion_focus_voxel
+
     region = matches.iloc[0]
     target = lesion_focus_voxel(analysis.labels, state.volume.affine, region)
     if target is not None:
@@ -865,9 +868,13 @@ def select_lesion():
 
 
 def render_lesion_results(analysis):
+    from app.components.lesion_results import mount_lesion_results
+
     state = st.session_state
     lesions = analysis.lesions
     if "mean_diameter_mm" not in lesions:
+        from postprocessing.measurements import lesion_bounds
+
         # Derive the measurement for results already cached in a running session.
         spacing = state.volume.spacing
         lesions = lesions.assign(mean_diameter_mm=[
@@ -902,12 +909,14 @@ def save_min_volume():
 
 
 @st.fragment
-def render_detection_settings(available_models, default_index, disabled):
+def render_detection_settings(base_model_config, disabled):
     state = st.session_state
-    model_choice = st.selectbox("Model", available_models, index=default_index,
-                                format_func=lambda name: MODEL_LABELS.get(name, name),
+    if "detection_model" in state and state.detection_model not in MODEL_LABELS:
+        state.detection_model = RESENC_UNET_MODEL_ID
+    model_choice = st.selectbox("Model", list(MODEL_LABELS),
+                                format_func=MODEL_LABELS.__getitem__,
                                 key="detection_model", filter_mode=None, disabled=disabled)
-    config = load_model_config(model_id=model_choice)
+    config = base_model_config if model_choice == base_model_config.model_id else load_model_config(model_id=model_choice)
     st.selectbox("Device", ["auto", "gpu", "cpu"],
                  format_func=lambda device: "Auto" if device == "auto" else device.upper(),
                  help="Auto uses CUDA when available and falls back to CPU.",
@@ -959,12 +968,6 @@ def render_sidebar(base_model_config):
     running = analysis_job is not None and not paused
     with st.sidebar:
         st.header("Data and model")
-        available_models = sorted(
-            path.stem.removeprefix("final_")
-            for path in base_model_config.models_dir.glob("final_*.pt")
-        ) or [base_model_config.model_id]
-        default_index = (available_models.index(base_model_config.model_id)
-                         if base_model_config.model_id in available_models else 0)
         with st.form("cta_upload_form", border=False):
             uploaded = st.file_uploader("CTA 3D (.nii, .nii.gz)", type=["nii", "gz"],
                                         disabled=analysis_job is not None)
@@ -975,6 +978,8 @@ def render_sidebar(base_model_config):
         if already_loaded:
             state.upload_feedback = ("info", perf_counter())
         elif uploaded and load_cta and not has_page_jobs():
+            from app.state.tasks import prepare_upload
+
             buffer = uploaded.getbuffer()
             state.pop("upload_notice", None)
             state.pop("upload_feedback", None)
@@ -982,7 +987,7 @@ def render_sidebar(base_model_config):
             state.upload_job = job
             start_job(job, prepare_upload, uploaded.name, buffer)
 
-        render_detection_settings(available_models, default_index, disabled=analysis_job is not None)
+        render_detection_settings(base_model_config, disabled=analysis_job is not None)
         detection_color = "var(--app-stop-red)" if running else "var(--app-run-green)"
         st.html(f"""
           <style>
@@ -1013,6 +1018,10 @@ def render_sidebar(base_model_config):
 
 
 def volume_preview_data(volume, analysis):
+    from app.components.volume_viewer import three_module_bytes
+    from visualization.slices import MASK_RGB
+    from visualization.volume_preview import pack_mask_preview, pack_volume_preview
+
     state = st.session_state
     # A wider display-only window keeps contrast-enhanced structures and dense bone distinct.
     window_low = state.window_level - state.window_width / 2
@@ -1058,6 +1067,8 @@ def render_volume_preview(preview):
         return
     if preview["hasMask"] and preview["maskUrl"] is None:
         st.warning("The 3D mask is unavailable. You can still review the mask in the slice viewers.")
+    from app.components.volume_viewer import mount_volume
+
     state = st.session_state
     target = state.get("volume_target")
     if target is not None:
@@ -1095,7 +1106,7 @@ def render_review(axes, volume_url, mask_url, preview):
                 render_mask_controls()
 
 
-def render_cta_workspace(volume):
+def render_cta_workspace(volume, base_model_config):
     state = st.session_state
     if volume is None:
         with st.container(key="cta-upload-hint"):
@@ -1108,7 +1119,9 @@ def render_cta_workspace(volume):
                 </ul>
               </section>
             """)
-        missing = load_model_config(model_id=state.detection_model).missing_artifacts()
+        model_config = (base_model_config if state.detection_model == base_model_config.model_id
+                        else load_model_config(model_id=state.detection_model))
+        missing = model_config.missing_artifacts()
         if missing:
             with st.expander("Required model artifacts", expanded=True):
                 st.code("\n".join(missing))
@@ -1137,6 +1150,8 @@ def render_cta_workspace(volume):
             with column:
                 render_slice(title, axis, volume_url, mask_url)
     if toast := state.pop("analysis_toast", None):
+        from app.components.completion_toast import completion_toast
+
         job_id, message = toast
         completion_toast(key=f"analysis-toast-{job_id}", data={"message": message})
 
@@ -1167,7 +1182,7 @@ def main():
             with st.container(key="cta-status-content", gap=None):
                 show_status()
         with st.container(key="cta-workspace"):
-            render_cta_workspace(volume)
+            render_cta_workspace(volume, base_model_config)
 
 
 main()

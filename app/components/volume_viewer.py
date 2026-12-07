@@ -3,6 +3,8 @@ from pathlib import Path
 
 from streamlit.components.v2 import component
 
+from app.components.viewer_dialog import VIEWER_DIALOG_CSS, VIEWER_DIALOG_JS, viewer_markup, viewer_toolbar
+
 
 @cache
 def three_module_bytes():
@@ -11,7 +13,7 @@ def three_module_bytes():
 
 mount_volume = component(
     "cta_volume_viewer",
-    html="""
+    html=viewer_markup(f"""
     <section class="volume-viewer" aria-label="3D CTA volume">
       <div class="volume-control">
         <label for="volume-threshold" title="Adjust the CT-AAA density threshold.">Volume</label>
@@ -26,15 +28,10 @@ mount_volume = component(
         <div class="volume-focus" aria-hidden="true" hidden></div>
         <div class="volume-status" role="status">Loading 3D volume…</div>
         <label class="volume-roi"><input id="display-roi" type="checkbox" role="switch" disabled> Display ROI</label>
-        <div class="toolbar">
-          <button data-action="box" type="button" title="Box zoom" aria-label="Box zoom" aria-pressed="false" disabled>□</button>
-          <button data-action="in" type="button" title="Zoom in" aria-label="Zoom in" disabled>+</button>
-          <button data-action="out" type="button" title="Zoom out" aria-label="Zoom out" disabled>−</button>
-          <button data-action="reset" type="button" title="Reset view" aria-label="Reset view" disabled>⌂</button>
-        </div>
+        {viewer_toolbar(disabled=True)}
       </div>
     </section>
-    """,
+    """),
     css="""
     .volume-control {
       --volume-progress: var(--cta-viewer-progress, #fff);
@@ -104,14 +101,13 @@ mount_volume = component(
       text-shadow: 0 1px 3px #000;
       cursor: pointer; font: 16px/22px sans-serif; width: 26px; padding: 0; }
     button:hover { border-color: #fff; }
-    button[aria-pressed="true"] { border-color: #fff; box-shadow: inset 0 -2px #fff; }
     button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
     @container (max-width: 13rem) {
       .volume-roi { gap: .25rem; padding-inline: .25rem; font-size: .625rem; }
       .toolbar button { width: 22px; }
     }
-    """,
-    js=Path(__file__).with_name("volume_viewer.js").read_text(encoding="utf-8"),
+    """ + VIEWER_DIALOG_CSS,
+    js=VIEWER_DIALOG_JS + "\n" + Path(__file__).with_name("volume_viewer.js").read_text(encoding="utf-8"),
 )
 
 

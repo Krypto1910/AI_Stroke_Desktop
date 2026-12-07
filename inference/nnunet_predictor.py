@@ -7,7 +7,7 @@ from typing import Callable
 
 import numpy as np
 
-from core.config import ModelConfig
+from core.config import RESENC_UNET_MODEL_IDS, ModelConfig
 from core.device import configure_determinism
 from core.nifti_io import NiftiVolume
 from inference.base_predictor import BasePredictor, PredictionResult, ProgressCallback
@@ -170,8 +170,8 @@ def _validate_checkpoint(checkpoint: object, requested_model_id: str):
         raise RuntimeError("Checkpoint is missing configuration sections: " + ", ".join(missing))
 
     checkpoint_model_id = str(config["model"].get("id", "")).lower()
-    accepted_ids = {"nnunet": {"nnunet", "resenc_unet"}, "unet": {"unet"}}
-    if checkpoint_model_id not in accepted_ids.get(requested_model_id, {requested_model_id}):
+    accepted_ids = RESENC_UNET_MODEL_IDS if requested_model_id in RESENC_UNET_MODEL_IDS else {requested_model_id}
+    if checkpoint_model_id not in accepted_ids:
         raise RuntimeError(
             f"Checkpoint model {checkpoint_model_id!r} does not match {requested_model_id!r}."
         )
@@ -228,7 +228,7 @@ def _build_network(config: dict, *, accelerated: bool = False):
         "nonlin_kwargs": {"inplace": True},
         "deep_supervision": False,
     }
-    if model_id in {"nnunet", "resenc_unet"}:
+    if model_id in RESENC_UNET_MODEL_IDS:
         return ResidualEncoderUNet(
             **common,
             n_blocks_per_stage=(1, 3, 4, 6, 6, 6)[:n_stages],

@@ -2,10 +2,12 @@ from pathlib import Path
 
 from streamlit.components.v2 import component
 
+from app.components.viewer_dialog import VIEWER_DIALOG_CSS, VIEWER_DIALOG_JS, viewer_markup, viewer_toolbar
+
 
 mount_slice = component(
     "cta_slice_viewer",
-    html="""
+    html=viewer_markup(f"""
     <div class="slice-control">
       <label for="slice-position"></label>
       <div class="slice-slider">
@@ -22,16 +24,10 @@ mount_slice = component(
           </div>
         </foreignObject>
       </svg>
-      <div class="toolbar">
-        <button data-action="box" title="Box zoom" aria-label="Box zoom" aria-pressed="false">□</button>
-        <button data-action="in" title="Zoom in" aria-label="Zoom in">+</button>
-        <button data-action="out" title="Zoom out" aria-label="Zoom out">−</button>
-        <button data-action="reset" title="Reset view" aria-label="Reset view">⌂</button>
-      </div>
-      <div class="selection" hidden></div>
+      {viewer_toolbar()}
       <div class="tooltip" hidden></div>
     </div>
-    """,
+    """),
     css="""
     .slice-control {
       --slice-progress: var(--cta-viewer-progress, #fff);
@@ -86,7 +82,6 @@ mount_slice = component(
     .viewer { position: relative; height: var(--cta-viewer-height, 420px); overflow: hidden; background: #0c1117; }
     .stage { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
     .stage:active { cursor: grabbing; }
-    .stage.box { cursor: crosshair; }
     .stage foreignObject { pointer-events: none; }
     .slice-stack { position: relative; width: 100%; height: 100%; }
     .slice-stack canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
@@ -98,12 +93,9 @@ mount_slice = component(
       text-shadow: 0 1px 3px #000;
       cursor: pointer; font: 16px/22px sans-serif; width: 26px; padding: 0; }
     button:hover { border-color: #fff; }
-    button[aria-pressed="true"] { border-color: #fff; box-shadow: inset 0 -2px #fff; }
     button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
     .tooltip { position: absolute; pointer-events: none; padding: 4px 7px; color: #fff;
       background: #0c1117dd; font: 12px sans-serif; white-space: nowrap; }
-    .selection { position: absolute; pointer-events: none; border: 1px solid #eef3fa;
-      background: #eef3fa26; }
-    """,
-    js=Path(__file__).with_name("slice_viewer.js").read_text(encoding="utf-8"),
+    """ + VIEWER_DIALOG_CSS,
+    js=VIEWER_DIALOG_JS + "\n" + Path(__file__).with_name("slice_viewer.js").read_text(encoding="utf-8"),
 )
