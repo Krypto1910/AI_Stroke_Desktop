@@ -43,7 +43,13 @@ python -m streamlit run app/main.py --server.address=127.0.0.1
 Run the desktop launcher to open the app in its own window.
 
 ```powershell
-python -m launcher.desktop_launcher
+.\run_app.cmd
+```
+
+The command uses the isolated Python 3.12 runtime in `.runtime`. To validate the runtime without opening the UI:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_app.ps1 -CheckOnly
 ```
 
 Set `AI_STROKE_MODELS_DIR` to use checkpoints stored outside the app directory. Provide the checkpoints locally.

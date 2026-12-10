@@ -47,6 +47,11 @@ def resource_path(relative: str) -> Path:
     return base / relative
 
 
+def configure_webview_downloads(webview_module) -> None:
+    """Enable browser-initiated downloads and the native Windows Save As dialog."""
+    webview_module.settings["ALLOW_DOWNLOADS"] = True
+
+
 def user_log_path() -> Path:
     base = Path(os.getenv("LOCALAPPDATA", Path.home() / ".ai_stroke")) / "AI_Stroke" / "logs"
     base.mkdir(parents=True, exist_ok=True)
@@ -165,6 +170,7 @@ def main() -> int:
             # This Chromium switch is for local development with WebView2.
             os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--force-high-performance-gpu")
         import webview
+        configure_webview_downloads(webview)
         window = webview.create_window(
             APP_NAME, width=1440, height=920, min_size=(1000, 700),
             maximized=True, hidden=True, background_color="#f2e9d8",

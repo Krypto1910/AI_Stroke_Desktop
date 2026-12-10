@@ -5,11 +5,24 @@ from unittest.mock import Mock, patch
 import pytest
 from streamlit.web import cli
 
-from launcher.desktop_launcher import StreamlitServer, _run_streamlit_child, free_local_port, wait_for_server
+from launcher.desktop_launcher import (
+    StreamlitServer,
+    _run_streamlit_child,
+    configure_webview_downloads,
+    free_local_port,
+    wait_for_server,
+)
 
 
 def test_free_port_is_valid():
     assert 0 < free_local_port() < 65536
+
+
+def test_webview_downloads_are_enabled():
+    webview = Mock()
+    webview.settings = {"ALLOW_DOWNLOADS": False}
+    configure_webview_downloads(webview)
+    assert webview.settings["ALLOW_DOWNLOADS"] is True
 
 
 def test_stop_terminates_child():
