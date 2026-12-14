@@ -3,7 +3,7 @@ from scipy import ndimage
 
 from postprocessing.components import connected_components
 from postprocessing.measurements import lesion_focus_voxel, measure_components
-from visualization.slices import robust_window, extract_slice, slice_figure
+from visualization.slices import robust_window, extract_slice, slice_batch_indices, slice_figure
 
 
 def test_sampling_matches_c_order_for_all_layouts():
@@ -14,6 +14,14 @@ def test_sampling_matches_c_order_for_all_layouts():
         np.testing.assert_allclose(robust_window(data, 100), expected)
         for axis in range(3):
             np.testing.assert_array_equal(extract_slice(data, axis, 2), np.take(data, 2, axis).T)
+
+
+def test_native_slice_prefetch_stays_near_the_cursor_and_caps_pixel_count():
+    assert slice_batch_indices(50, 200, 1024**2, 1) == (50, 51, 52, 53)
+    assert slice_batch_indices(50, 200, 1024**2, -1) == (50, 47, 48, 49)
+    assert slice_batch_indices(199, 200, 1024**2, 1) == (199, 196, 197, 198)
+    assert slice_batch_indices(0, 3, 512**2, -1) == (0, 1, 2)
+    assert slice_batch_indices(50, 200, 4096**2, 1) == (50,)
 
 
 def test_component_filter_and_roi_measurements_match_reference():

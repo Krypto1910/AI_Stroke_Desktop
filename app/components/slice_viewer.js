@@ -72,15 +72,23 @@ class SliceViewer {
         this.sequence = 0;
         this.waiting = null;
         this.animation = null;
+        this.frames = new Map();
+        this.direction = 0;
+        this.positionTimer = null;
         this.slider.addEventListener("input", () => {
-            this.index = Number(this.slider.value);
+            const index = Number(this.slider.value);
+            this.direction = Math.sign(index - this.index) || this.direction;
+            this.index = index;
             this.updateSliderValue(this.index);
             this.schedulePaint();
         });
         this.slider.addEventListener("change", () => {
-            if (this.index !== this.serverIndex) {
-                this.send("position", {context: this.data.context, index: this.index});
-            }
+            clearTimeout(this.positionTimer);
+            this.positionTimer = setTimeout(() => {
+                if (this.index !== this.serverIndex) {
+                    this.send("position", {context: this.data.context, index: this.index});
+                }
+            }, 120);
         });
         this.stage = root.querySelector(".stage");
         this.raster = root.querySelector("foreignObject");
@@ -125,12 +133,20 @@ class SliceViewer {
         }
         if (data.context !== this.data?.context) {
             this.waiting = null;
+            this.frames.clear();
+            this.direction = 0;
+            clearTimeout(this.positionTimer);
             this.maskColor = new Uint32Array(new Uint8Array([...data.maskColor, 255]).buffer)[0];
             delete this.host.dataset.ctaMaskRendered;
         }
         this.data = data;
         this.serverIndex = data.index;
         if (data.reply === this.waiting) this.waiting = null;
+        const limit = Math.max(data.frames.length, Math.min(32, Math.floor(16 * 1024**2 / (data.width * data.height))));
+        for (const frame of data.frames) {
+            if (!this.frames.has(frame[0])) this.frames.set(frame[0], {frame, ready: null});
+        }
+        while (this.frames.size > limit) this.frames.delete(this.frames.keys().next().value);
         const size = data.shape[0] * data.shape[1] * data.shape[2];
         this.updateSource("volumeSource", data.volumeUrl, size);
         this.updateSource("maskSource", data.maskUrl, Math.ceil(size / 8));
@@ -165,31 +181,62 @@ class SliceViewer {
         const volume = this.volumeSource?.bytes;
         const mask = data.hasMask ? this.maskSource?.bytes : null;
         const local = Boolean(volume && (!data.hasMask || mask));
-        if (this.paintedContext === data.context && this.paintedIndex === index &&
-            (!local || this.paintedLocally)) return;
+        const painted = this.paintedContext === data.context && this.paintedIndex === index;
         if (local) {
-            this.prepareCanvases(data);
-            const visible = this.drawVolumeSlice(data, index, volume, mask);
-            this.finishPaint(data, index, visible, true);
+            if (!painted) {
+                this.prepareCanvases(data);
+                const visible = this.drawVolumeSlice(data, index, volume, mask);
+                this.finishPaint(data, index, visible, true);
+            }
             return;
         }
-        if (data.frame[0] === index) {
-            this.drawStreamedSlice(data);
-        } else if (this.waiting === null) {
-            this.waiting = ++this.sequence;
-            this.send("slice_request", {context: data.context, index, id: this.waiting});
+        const entry = this.frames.get(index);
+        if (!entry) {
+            this.requestFrames(index);
+            return;
+        }
+        this.frames.delete(index);
+        this.frames.set(index, entry);
+        if (!painted) this.drawStreamedSlice(data, entry);
+        if (this.direction) {
+            for (let step = 1; step <= 3; step += 1) {
+                const next = index + step * this.direction;
+                if (next < 0 || next > data.maximum) break;
+                const neighbor = this.frames.get(next);
+                if (!neighbor) {
+                    this.requestFrames(next);
+                    break;
+                }
+                this.decodeFrame(neighbor);
+            }
         }
     }
 
-    async drawStreamedSlice(data) {
-        if (this.decoding === data.frame) return;
-        this.decoding = data.frame;
-        const [index, imageSource, maskSource] = data.frame;
+    requestFrames(index) {
+        if (this.waiting !== null) return;
+        this.waiting = ++this.sequence;
+        this.send("slice_request", {context: this.data.context, index, direction: this.direction, id: this.waiting});
+    }
+
+    decodeFrame(entry) {
+        const [, image, mask] = entry.frame;
+        entry.ready ??= Promise.all([loadImage(image), loadImage(mask)]).catch(error => {
+            console.error("Could not display CTA slice", error);
+            return null;
+        });
+        return entry.ready;
+    }
+
+    async drawStreamedSlice(data, entry) {
+        if (this.decoding === entry) return;
+        this.decoding = entry;
+        const [index] = entry.frame;
         try {
-            const [image, mask] = await Promise.all([loadImage(imageSource), loadImage(maskSource)]);
-            if (!this.root.isConnected || this.data.context !== data.context || this.index !== index ||
+            const decoded = await this.decodeFrame(entry);
+            if (!decoded || !this.root.isConnected || this.data.context !== data.context || this.index !== index ||
                 (this.paintedLocally && this.paintedContext === data.context &&
                  this.paintedIndex === index)) return;
+            const [image, mask] = decoded;
             this.prepareCanvases(data);
             this.pixels.drawImage(image, 0, 0);
             if (mask) {
@@ -197,10 +244,8 @@ class SliceViewer {
                 this.maskPixels.drawImage(mask, 0, 0);
             }
             this.finishPaint(data, index, Boolean(mask), false);
-        } catch (error) {
-            console.error("Could not display CTA slice", error);
         } finally {
-            if (this.decoding === data.frame) this.decoding = null;
+            if (this.decoding === entry) this.decoding = null;
         }
     }
 
@@ -214,19 +259,25 @@ class SliceViewer {
         }
         this.raster.setAttribute("width", data.width);
         this.raster.setAttribute("height", data.height);
-        this.grayFrame = this.pixels.createImageData(data.width, data.height);
-        this.maskFrame = this.maskPixels.createImageData(data.width, data.height);
-        this.grayColors = new Uint32Array(this.grayFrame.data.buffer);
-        this.maskColors = new Uint32Array(this.maskFrame.data.buffer);
+        this.grayFrame = null;
+        this.maskFrame = null;
     }
 
     drawVolumeSlice(data, index, voxels, mask) {
+        if (!this.grayFrame) {
+            this.grayFrame = this.pixels.createImageData(data.width, data.height);
+        }
+        if (mask && !this.maskFrame) {
+            this.maskFrame = this.maskPixels.createImageData(data.width, data.height);
+        }
+        const grayColors = new Uint32Array(this.grayFrame.data.buffer);
+        const maskColors = mask ? new Uint32Array(this.maskFrame.data.buffer) : null;
         // The display buffer uses Fortran order and the raster has an inverted row axis.
         const strides = [1, data.shape[0], data.shape[0] * data.shape[1]];
         const [xAxis, yAxis] = [0, 1, 2].filter(axis => axis !== data.axis);
         const xStep = strides[xAxis];
         const yStep = strides[yAxis];
-        const {grayColors, maskColors, maskColor} = this;
+        const {maskColor} = this;
         let rowStart = index * strides[data.axis] + (data.height - 1) * yStep;
         let pixel = 0;
         let showOverlay = 0;
@@ -268,6 +319,7 @@ class SliceViewer {
     dispose() {
         this.viewerDialog.dispose();
         cancelAnimationFrame(this.animation);
+        clearTimeout(this.positionTimer);
         releaseSource(this.volumeSource);
         releaseSource(this.maskSource);
         this.volumeSource = this.maskSource = null;

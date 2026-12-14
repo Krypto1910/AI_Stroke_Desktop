@@ -54,6 +54,7 @@ st.html("""
     background-color: light-dark(#e7dbc5, #24231f);
     box-shadow: inset 0 -1px 0 light-dark(#cec0a6, #3a3831);
   }
+  [data-testid="stAppDeployButton"] { display: none; }
   .stApp :is([data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-secondaryFormSubmit"],
     .st-key-detection-action button):enabled {
     color: var(--app-button-text);
@@ -788,7 +789,7 @@ def viewer_media_url(content, slot, identifier, *, mime_type="application/octet-
 @st.fragment
 def render_slice(title, axis, volume_url, mask_url):
     from app.components.slice_viewer import mount_slice
-    from visualization.slices import MASK_RGB, slice_rasters
+    from visualization.slices import MASK_RGB, slice_batch_indices, slice_rasters
 
     state = st.session_state
     volume = state.volume
@@ -805,13 +806,16 @@ def render_slice(title, axis, volume_url, mask_url):
         reply = None
     analysis = state.get("analysis")
     labels = analysis.labels if analysis else None
-    image, mask = slice_rasters(volume.data, labels, axis, frame_index,
-                                state.window_level, state.window_width)
     height, width = (volume.data.shape[i] for i in reversed(range(3)) if i != axis)
+    needs_streaming = volume_url is None or (labels is not None and not analysis.lesions.empty and mask_url is None)
+    direction = request.get("direction", 0) if reply is not None else 0
+    indices = slice_batch_indices(frame_index, size, width * height, direction) if needs_streaming or reply is not None else (frame_index,)
+    frames = [[i, *slice_rasters(volume.data, labels, axis, i, state.window_level, state.window_width)]
+              for i in indices]
     mount_slice(
         key=f"cta-viewer-{axis}",
         data=dict(
-            frame=[frame_index, image, mask], reply=reply, context=context,
+            frames=frames, reply=reply, context=context,
             title=title, index=index, maximum=size - 1, axis=axis, shape=list(volume.data.shape),
             volume=state.volume_id, navigation=state.get("slice_navigation", 0),
             analysis=state.get("analysis_id"), width=width, height=height,

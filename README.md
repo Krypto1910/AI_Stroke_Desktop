@@ -12,7 +12,7 @@ AI Stroke Desktop is a Windows app that helps identify suspected intracranial an
 
 **Windows 10 or 11 (64-bit)**
 
-- **With the installer**, run `AI_Stroke_Setup_0.1.1_x64_Online.exe`, then open **AI Stroke** from the Start menu. Setup requires an internet connection.
+- **With the installer**, run `AI_Stroke_Setup_0.1.2_x64_Online.exe`, then open **AI Stroke** from the Start menu. Setup requires an internet connection.
 - **From this repository**, open PowerShell in the project folder. Run the first command once to set up the app, then use `run_app.cmd` to launch it.
 
 ```powershell

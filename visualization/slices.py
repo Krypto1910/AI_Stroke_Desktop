@@ -8,7 +8,9 @@ from PIL import Image
 
 
 MASK_RGB = (255, 35, 35)
-MAX_PACKED_VIEWER_VOXELS = 256 * 1024**2
+# The browser shares one display byte per voxel across all three slicers.
+# Larger studies use bounded native-resolution slice batches.
+MAX_PACKED_VIEWER_VOXELS = 512 * 1024**2
 
 
 def robust_window(data, max_samples=1_000_000):
@@ -81,6 +83,14 @@ def slice_rasters(cta, labels, axis, index, level, width):
             overlay.putpalette([0, 0, 0, *MASK_RGB])
             overlay.info["transparency"] = 0
     return _png(gray), _png(overlay) if overlay is not None else None
+
+
+def slice_batch_indices(index, size, pixels, direction):
+    """Fetch the requested slice first, plus a bounded window of native-resolution neighbors."""
+    count = min(8, max(1, 4 * 1024**2 // pixels), size)
+    before = count // 2 if direction == 0 else count - 1 if direction == -1 else 0
+    start = min(max(index - before, 0), size - count)
+    return (index, *(i for i in range(start, start + count) if i != index))
 
 
 def _png(image):

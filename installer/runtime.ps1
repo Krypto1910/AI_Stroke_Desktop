@@ -73,7 +73,24 @@ function Get-TorchFlavor {
 function Install-Torch($Flavor) {
     $Torch = Get-Content -LiteralPath (Join-Path $PSScriptRoot "requirements-windows.txt") |
         Where-Object { $_ -like "torch==*" } | Select-Object -First 1
-    & $VenvPython -m pip --isolated install --no-cache-dir --disable-pip-version-check --index-url "https://download.pytorch.org/whl/$Flavor" "$Torch+$Flavor"
+    $IsTorchWheel = $false
+    & $VenvPython -m pip --isolated install --progress-bar raw --no-cache-dir --disable-pip-version-check --index-url "https://download.pytorch.org/whl/$Flavor" "$Torch+$Flavor" | ForEach-Object {
+        if ($_ -match '^\s*Downloading\s') {
+            $IsTorchWheel = $_ -match 'torch-[^\s]+\.whl\s+\('
+        }
+        if ($_ -match '^Progress (\d+) of (\d+)') {
+            if ($IsTorchWheel -and [long]$Matches[2] -gt 0) {
+                $Completed = [Math]::Min(1.0, [double]$Matches[1] / [double]$Matches[2])
+                Write-Output "SETUP_PROGRESS: $([int](10 + $Completed * 43))"
+            }
+        } else {
+            Write-Output $_
+        }
+        if ($_ -match '^Installing collected packages:') {
+            Write-Output "SETUP: Installing PyTorch ($Flavor)..."
+            Write-Output 'SETUP_PROGRESS: 55'
+        }
+    }
     if ($LASTEXITCODE -ne 0) { throw "Could not install PyTorch ($Flavor)." }
 }
 
@@ -82,6 +99,7 @@ $Log = Join-Path $LogRoot "setup.log"
 Start-Transcript -LiteralPath $Log -Force | Out-Null
 try {
     Write-Output "SETUP: Checking Python and Microsoft runtimes..."
+    Write-Output 'SETUP_PROGRESS: 1'
     $VcRuntime = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" -ErrorAction SilentlyContinue
     if ($VcRuntime.Installed -ne 1 -or -not (Test-Path "$env:WINDIR\System32\vcruntime140_1.dll")) {
         Install-SignedPackage "https://aka.ms/vc14/vc_redist.x64.exe" "Microsoft Corporation" @("/install", "/quiet", "/norestart") @(0, 1638)
@@ -101,10 +119,14 @@ try {
     }
 
     $VenvPython = Join-Path $RuntimeRoot "Scripts\python.exe"
+    Write-Output 'SETUP_PROGRESS: 5'
     & $Python -m venv $RuntimeRoot
     if ($LASTEXITCODE -ne 0) { throw "Could not create the AI Stroke virtual environment." }
+    & $VenvPython -m pip --isolated install --no-cache-dir --disable-pip-version-check --index-url https://pypi.org/simple 'pip==26.3'
+    if ($LASTEXITCODE -ne 0) { throw "Could not install the package installer." }
     $Flavor = Get-TorchFlavor
     Write-Output "SETUP: Downloading PyTorch ($Flavor)..."
+    Write-Output 'SETUP_PROGRESS: 10'
     Install-Torch $Flavor
     if ($Flavor -ne "cpu") {
         & $VenvPython -c "import torch; print(torch.cuda.get_device_name()); print(torch.zeros(1, device='cuda').item())"
@@ -118,14 +140,20 @@ try {
     }
 
     Write-Output "SETUP: Installing application dependencies..."
-    & $VenvPython -m pip --isolated install --index-url https://pypi.org/simple --no-cache-dir --disable-pip-version-check -r (Join-Path $PSScriptRoot "requirements-windows.txt")
+    Write-Output 'SETUP_PROGRESS: 62'
+    & $VenvPython -m pip --isolated install --index-url https://pypi.org/simple --no-cache-dir --disable-pip-version-check --progress-bar off -r (Join-Path $PSScriptRoot "requirements-windows.txt") | ForEach-Object {
+        if ($_ -match '^Installing collected packages:') { Write-Output 'SETUP_PROGRESS: 72' }
+        Write-Output $_
+    }
     if ($LASTEXITCODE -ne 0) { throw "Could not install the application dependencies." }
+    Write-Output 'SETUP_PROGRESS: 76'
     & $VenvPython -m pip --isolated check
     if ($LASTEXITCODE -ne 0) { throw "The installed packages failed their dependency check." }
     & $VenvPython -c "import streamlit, webview, torch, monai, nibabel; from nnunetv2.inference.predict_from_raw_data import nnUNetPredictor"
     if ($LASTEXITCODE -ne 0) { throw "The installed environment failed its import check." }
     Set-Content -LiteralPath (Join-Path $RuntimeRoot "ready.txt") -Value $Flavor -Encoding ASCII
     Write-Output "SETUP: Dependencies are ready."
+    Write-Output 'SETUP_PROGRESS: 80'
 }
 catch {
     Write-Output "Setup failed: $($_.Exception.Message)"
